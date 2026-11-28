@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { fallbackImageUrl, resolveImageUrl } from '../lib/imageUrl.js';
 import { EventGeneratedPoster } from '../components/EventGeneratedPoster.jsx';
@@ -35,7 +35,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { publicApi } from '../lib/api.js';
-import { gsap, ScrollTrigger, useCardTilt } from '../lib/motion.js';
+import { gsap, useGSAP, ScrollTrigger, SplitText, MotionPathPlugin, useCardTilt, prefersReducedMotion } from '../lib/motion.js';
+import { usePageMotion, buildPageMotion } from '../lib/motion/engine.jsx';
 
 import { useSite } from '../lib/site.jsx';
 import { date, dateRange, dateTime, dayLabel, money, time, weekday } from '../lib/format.js';
@@ -46,6 +47,7 @@ import {
   Empty,
   ErrorBox,
   Eyebrow,
+  GsapArrowIcon,
   Loading,
   PageTitle,
   Panel,
@@ -61,6 +63,8 @@ import './HomePreview.css';
 import './TeamFrame.css';
 import HeroOdyssey from '../components/HeroOdyssey.jsx';
 import PageScene from '../components/PageScene.jsx';
+import NorthflankTopology from '../components/NorthflankTopology.jsx';
+import { PassTierCard } from '../components/PassTierCard.jsx';
 import { MascotEasterEggBubble, useMascotEasterEgg } from '../components/MascotEasterEgg.jsx';
 import { mascotSay } from '../components/mascot/mascotSay.js';
 
@@ -481,203 +485,152 @@ function PreviewCard({
 
 const TOTAL_HERO_FRAMES = 192;
 
+const HERO_VIDEO = `${import.meta.env.BASE_URL}anim/hero-scrub.mp4`;
+const HERO_POSTER = `${import.meta.env.BASE_URL}anim/sequence/frame_001.webp`;
+const HERO_POSTER_END = `${import.meta.env.BASE_URL}anim/sequence/frame_192.webp`;
+
 function HeroParallax({ edition, days }) {
   const trackRef = useRef(null);
   const stageRef = useRef(null);
-  const canvasRef = useRef(null);
+  const videoRef = useRef(null);
   const scrollPromptRef = useRef(null);
 
-  const imagesRef = useRef([]);
-  const currentFrameRef = useRef(0);
-  const [framesLoaded, setFramesLoaded] = useState(false);
-
-  const renderFrame = (frameIdx) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const img = imagesRef.current[frameIdx];
-    if (!img || !img.complete || img.naturalWidth === 0) return;
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = canvas.clientWidth || window.innerWidth;
-    const h = canvas.clientHeight || window.innerHeight;
-
-    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
-    }
-
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    const iw = img.naturalWidth || 1280;
-    const ih = img.naturalHeight || 720;
-    const scale = Math.max(w / iw, h / ih);
-    const ox = (w - iw * scale) / 2;
-    const oy = (h - ih * scale) / 2;
-
-    ctx.clearRect(0, 0, w, h);
-    ctx.drawImage(img, ox, oy, iw * scale, ih * scale);
-    ctx.restore();
-  };
-
-  // Preload image sequence progressively: eager first batch for instant 60fps scrub,
-  // then background idle batches to keep initial network waterfall pristine
-  useEffect(() => {
-    let active = true;
-    const loadedImages = new Array(TOTAL_HERO_FRAMES);
-    const baseUrl = import.meta.env.BASE_URL;
-    let loadedCount = 0;
-
-    const loadFrame = (index) => {
-      if (!active || loadedImages[index]) return;
-      const img = new window.Image();
-      const num = String(index + 1).padStart(3, '0');
-      img.src = `${baseUrl}anim/sequence/frame_${num}.webp`;
-      img.onload = () => {
-        if (!active) return;
-        loadedCount++;
-        if (index === 0) {
-          renderFrame(0);
-        }
-        if (loadedCount >= Math.min(20, TOTAL_HERO_FRAMES)) {
-          setFramesLoaded(true);
-        }
-      };
-      loadedImages[index] = img;
-    };
-
-    // Priority 1: First frame immediately
-    loadFrame(0);
-
-    // Priority 2: Next 24 frames for instant initial scroll responsiveness
-    for (let i = 1; i < Math.min(24, TOTAL_HERO_FRAMES); i++) {
-      loadFrame(i);
-    }
-
-    // Priority 3: Remainder in idle batches of 12 to avoid network congestion
-    let nextBatchStart = 24;
-    const loadNextBatch = () => {
-      if (!active || nextBatchStart >= TOTAL_HERO_FRAMES) return;
-      const end = Math.min(nextBatchStart + 12, TOTAL_HERO_FRAMES);
-      for (let i = nextBatchStart; i < end; i++) {
-        loadFrame(i);
-      }
-      nextBatchStart = end;
-      if (nextBatchStart < TOTAL_HERO_FRAMES) {
-        if (typeof window.requestIdleCallback === 'function') {
-          window.requestIdleCallback(loadNextBatch, { timeout: 200 });
-        } else {
-          setTimeout(loadNextBatch, 80);
-        }
-      }
-    };
-
-    const idleTimer = setTimeout(loadNextBatch, 150);
-    imagesRef.current = loadedImages;
-
-    const onResize = () => {
-      renderFrame(currentFrameRef.current);
-    };
-    window.addEventListener('resize', onResize);
-
-    return () => {
-      active = false;
-      clearTimeout(idleTimer);
-      window.removeEventListener('resize', onResize);
-    };
-  }, []);
-
-  // Subtle pointer parallax tilt
+  // Pointer tilt through quickTo: one tween pair per axis, recreated never —
+  // the old version spawned a gsap.to on every mousemove (tween churn).
   useEffect(() => {
     const stage = stageRef.current;
-    if (!stage) return undefined;
+    const video = videoRef.current;
+    if (!stage || !video) return undefined;
+    if (window.matchMedia('(hover: none), (pointer: coarse)').matches) return undefined;
 
-    const onMouseMove = (e) => {
+    const rotX = gsap.quickTo(video, 'rotationX', { duration: 0.5, ease: 'power3.out' });
+    const rotY = gsap.quickTo(video, 'rotationY', { duration: 0.5, ease: 'power3.out' });
+    gsap.set(video, { transformPerspective: 1200, force3D: true });
+
+    const onMove = (e) => {
       const rect = stage.getBoundingClientRect();
       const x = (e.clientX - rect.left) / rect.width - 0.5;
       const y = (e.clientY - rect.top) / rect.height - 0.5;
-
       stage.style.setProperty('--mouse-x', `${(x + 0.5) * 100}%`);
       stage.style.setProperty('--mouse-y', `${(y + 0.5) * 100}%`);
-
-      if (canvasRef.current) {
-        gsap.to(canvasRef.current, {
-          rotateY: x * 3,
-          rotateX: -y * 3,
-          scale: 1.01,
-          transformPerspective: 1200,
-          ease: 'power1.out',
-          duration: 0.35,
-        });
-      }
+      rotY(x * 3);
+      rotX(-y * 3);
+    };
+    const onLeave = () => {
+      rotX(0);
+      rotY(0);
     };
 
-    const onMouseLeave = () => {
-      if (canvasRef.current) {
-        gsap.to(canvasRef.current, {
-          rotateX: 0,
-          rotateY: 0,
-          scale: 1,
-          ease: 'power2.out',
-          duration: 0.6,
-        });
-      }
-    };
-
-    stage.addEventListener('mousemove', onMouseMove);
-    stage.addEventListener('mouseleave', onMouseLeave);
-
+    stage.addEventListener('mousemove', onMove);
+    stage.addEventListener('mouseleave', onLeave);
     return () => {
-      stage.removeEventListener('mousemove', onMouseMove);
-      stage.removeEventListener('mouseleave', onMouseLeave);
+      stage.removeEventListener('mousemove', onMove);
+      stage.removeEventListener('mouseleave', onLeave);
     };
   }, []);
 
-  // GSAP ScrollTrigger Sequence Scrubbing with Hero Logo Fly-Through
+  // The scroll-scrubbed hero. The 192-frame sequence is encoded as one H.264
+  // video (1.8MB desktop / 336KB mobile vs 12MB of frames): scrubbing writes
+  // video.currentTime directly, so every frame is hardware-decoded — no
+  // canvas drawImage per scroll tick, no decode jank, identical visuals.
   useEffect(() => {
     const track = trackRef.current;
-    if (!track) return undefined;
+    const video = videoRef.current;
+    if (!track || !video) return undefined;
 
-    const isReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (isReduced) {
-      renderFrame(TOTAL_HERO_FRAMES - 1);
-      return undefined;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // Duration is read LIVE off the element: metadata can land between React's
+    // effect cleanup and re-run (StrictMode), so an event-captured duration
+    // can be missed and the scrub would silently never seek.
+    let lastProgress = 0;
+    const apply = (progress) => {
+      const duration = video.duration;
+      if (!duration || Number.isNaN(duration) || video.readyState < 1) return;
+      const t = Math.min(duration - 0.05, Math.max(0, progress * duration));
+      // Half a frame at 24fps: skips redundant seeks without visible stepping.
+      if (Math.abs(video.currentTime - t) > 0.02) video.currentTime = t;
+    };
+
+    // Readiness catch-up: while data is still arriving the seeks no-op, so
+    // the moment the video CAN play, jump it to wherever the user already
+    // scrolled to — otherwise the hero stays frozen on frame one until the
+    // next scroll tick.
+    const onReady = () => apply(lastProgress);
+    video.addEventListener('loadeddata', onReady);
+    video.addEventListener('canplay', onReady);
+    // Don't trust preload heuristics — kick the fetch explicitly.
+    video.load();
+
+    if (reduced) {
+      const seekEnd = () => {
+        if (video.duration && !Number.isNaN(video.duration)) {
+          video.currentTime = Math.max(0, video.duration - 0.05);
+        }
+      };
+      video.addEventListener('loadedmetadata', seekEnd);
+      return () => {
+        video.removeEventListener('loadedmetadata', seekEnd);
+        video.removeEventListener('loadeddata', onReady);
+        video.removeEventListener('canplay', onReady);
+      };
     }
 
-    const ctx = gsap.context(() => {
-      ScrollTrigger.create({
+    // The scrub pattern: a real tween linked to the trigger (scrub needs an
+    // animation to act on), mapping scroll progress -> 0..1 -> currentTime.
+    const proxy = { p: 0 };
+    const tween = gsap.to(proxy, {
+      p: 1,
+      ease: 'none',
+      scrollTrigger: {
         trigger: track,
         start: 'top top',
         end: 'bottom bottom',
-        scrub: 0.65,
-        onUpdate: (self) => {
-          const progress = self.progress;
-          const targetFrame = Math.min(
-            TOTAL_HERO_FRAMES - 1,
-            Math.max(0, Math.floor(progress * (TOTAL_HERO_FRAMES - 1))),
-          );
-          currentFrameRef.current = targetFrame;
-          renderFrame(targetFrame);
-
+        scrub: 0.5,
+        onUpdate: () => {
+          lastProgress = proxy.p;
+          apply(lastProgress);
           if (scrollPromptRef.current) {
-            scrollPromptRef.current.style.opacity = progress > 0.05 ? '0' : '1';
-            scrollPromptRef.current.style.pointerEvents = progress > 0.05 ? 'none' : 'auto';
+            const hide = proxy.p > 0.05;
+            scrollPromptRef.current.style.opacity = hide ? '0' : '1';
+            scrollPromptRef.current.style.pointerEvents = hide ? 'none' : 'auto';
           }
         },
-      });
-    }, track);
+      },
+    });
 
-    return () => ctx.revert();
+    return () => {
+      tween.scrollTrigger?.kill();
+      tween.kill();
+      video.removeEventListener('loadeddata', onReady);
+      video.removeEventListener('canplay', onReady);
+    };
   }, []);
 
   return (
     <section className="hero-scroll-track" ref={trackRef}>
       <div className="hero-sticky-stage" ref={stageRef}>
-        {/* Full-bleed 3D canvas stage */}
-        <canvas className="hero-scroll-canvas" ref={canvasRef} />
+        {/* Full-bleed scroll-scrubbed video stage */}
+        <video
+          className="hero-scroll-canvas hero-scroll-video"
+          ref={videoRef}
+          muted
+          playsInline
+          preload="auto"
+          poster={HERO_POSTER}
+          disablePictureInPicture
+          disableRemotePlayback
+          tabIndex={-1}
+          aria-hidden="true"
+        >
+          {/* Always the desktop encode: the low-bitrate mobile clip looked
+              muddy on high-density Android screens, so every device gets the
+              sharp desktop source. */}
+          <source src={HERO_VIDEO} type="video/mp4" />
+        </video>
+
+        {/* Static end-frame fallback if the video cannot play */}
+        <img className="hero-scroll-fallback" src={HERO_POSTER_END} alt="" aria-hidden="true" />
 
         {/* Dynamic vignette and specular glare overlay */}
         <div className="hero-atmosphere-vignette" aria-hidden="true" />
@@ -733,6 +686,454 @@ function useParallaxScroll() {
 
     return () => ctx.revert();
   }, []);
+}
+
+/**
+ * Home-scoped motion pass. Home renders a fragment (no wrapper to hang a ref
+ * on), so this scopes the house [data-mo] directive engine to the page's main
+ * element — same breakpoint split and refresh discipline as usePageMotion.
+ */
+function useHomeMotion(key = 'home') {
+  useEffect(() => {
+    const root = document.querySelector('main#main');
+    if (!root || prefersReducedMotion()) return undefined;
+
+    const mm = gsap.matchMedia();
+    mm.add('(min-width: 768px)', () => buildPageMotion(root, { desktop: true }));
+    mm.add('(max-width: 767px)', () => buildPageMotion(root, { desktop: false }));
+    const late = window.setTimeout(() => ScrollTrigger.refresh(), 300);
+    const onLoad = () => ScrollTrigger.refresh();
+    window.addEventListener('load', onLoad);
+    return () => {
+      window.clearTimeout(late);
+      window.removeEventListener('load', onLoad);
+      mm.revert();
+    };
+  }, [key]);
+}
+
+/**
+ * The "How it works" band — a faithful port of ttm.supply's `.uspsBlock`
+ * (reference/ttm-supply/RESEARCH.md §5, block 650). Cream section breaking the
+ * dark rhythm: eyebrow, huge title, three numbered steps over hairline
+ * dividers, CTA. Reveal is their exact mechanism: an IntersectionObserver
+ * adds `.inview` once (rootMargin -10% bottom) and CSS transition-delays
+ * ladder the entrance (.15s title → .45/.6/.75s steps → .85s button).
+ */
+const HOW_STEPS = [
+  {
+    n: '1',
+    tone: 'purple',
+    title: 'Get your pass',
+    text: 'Create your account, complete your profile and secure the convention pass.',
+  },
+  {
+    n: '2',
+    tone: 'yellow',
+    title: 'Pick your events',
+    text: 'Hackathons, builds, design sprints and paper sessions — included with your pass.',
+  },
+  {
+    n: '3',
+    tone: 'green',
+    title: 'Show up & compete',
+    text: 'Check in with your pass QR, meet your team and ship something real.',
+  },
+];
+
+function HomeHowItWorks() {
+  const ref = useRef(null);
+
+  // TTM's data-scroll-inview: one-shot observer, -10% bottom margin.
+  useEffect(() => {
+    const root = ref.current;
+    if (!root) return undefined;
+    if (!('IntersectionObserver' in window)) {
+      root.classList.add('inview');
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting || entry.boundingClientRect.bottom < 0) {
+            entry.target.classList.add('inview');
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { rootMargin: '0px 0px -10% 0px' },
+    );
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <section className="how-block" ref={ref} aria-label="How Parallax works">
+      <div className="how-inner">
+        <div className="how-intro">
+          <div className="how-subtitle">This is how it works</div>
+          <h2 className="how-title">From signup to stage. In days.</h2>
+        </div>
+        <div className="how-steps">
+          {HOW_STEPS.map((step) => (
+            <div className="how-step" key={step.n}>
+              <span className={`how-number ${step.tone}`}>{step.n}</span>
+              <div className="how-step-title">{step.title}</div>
+              <div className="how-step-text">{step.text}</div>
+            </div>
+          ))}
+        </div>
+        <div className="how-actions">
+          <Link to="/pass" className="how-cta">
+            <span className="how-cta-label">Get your pass</span>
+          </Link>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The toolkit roll — a faithful port of ttm.supply's `toolkitBlock`
+ * (reference/ttm-supply/RESEARCH.md). A pinned stage where a long list of
+ * words rolls through while pinned: each word's distance from the centre
+ * drives an arc offset (their `toolkitBend` curve), a scale lift (1 → 1.08)
+ * and a colour interpolation from dim to lit. IntersectionObserver fades the
+ * list in; reduced motion renders one static, correctly-lit frame.
+ */
+const TOOLKIT_WORDS = [
+  'Hackers',
+  'Builders',
+  'Developers',
+  'Designers',
+  'Roboticists',
+  'Gamers',
+  'Engineers',
+  'Speakers',
+  'Creators',
+  'Squads',
+  'First-years',
+  'Legends',
+  'You!',
+];
+
+// Their arc: x-offset in px at 1920w by distance-from-centre (bend[0] = centre).
+const TOOLKIT_BEND = [258, 228, 201, 141, 81, 41, 0];
+const TOOLKIT_LIT_SCALE = 1.08;
+const TOOLKIT_PIN_FOR = 0.8; // viewports of pinned scroll
+const TOOLKIT_BLOB = `${import.meta.env.BASE_URL}images/blob-4.png`;
+
+function HomeToolkit() {
+  const blockRef = useRef(null);
+  const pinRef = useRef(null);
+  const decoRef = useRef(null);
+
+  useEffect(() => {
+    const block = blockRef.current;
+    const pin = pinRef.current;
+    if (!block || !pin) return undefined;
+
+    const words = Array.from(pin.querySelectorAll('.toolkit-words li'));
+    if (!words.length) return undefined;
+    const spans = words.map((li) => li.firstElementChild);
+    const n = words.length;
+
+    // Their bend(): piecewise-linear interp over the curve, extended linearly
+    // past the last knot.
+    const bend = (d) => {
+      const a = Math.abs(d);
+      const last = TOOLKIT_BEND.length - 1;
+      const step = TOOLKIT_BEND[last - 1] - TOOLKIT_BEND[last];
+      if (a >= last) return TOOLKIT_BEND[last] - (a - last) * step;
+      const i = Math.floor(a);
+      const f = a - i;
+      return TOOLKIT_BEND[i] + (TOOLKIT_BEND[i + 1] - TOOLKIT_BEND[i]) * f;
+    };
+
+    // Their k: bend offsets scale with the row height (61px reference row),
+    // halved on phones.
+    const row0 = words[0].offsetHeight || 60;
+    const k = (row0 / 61) * (window.innerWidth <= 580 ? 0.55 : 1);
+    let line = 0;
+
+    const place = () => {
+      const row = words[0].offsetHeight || 60;
+      const c = (n - 1) / 2 + line;
+      words.forEach((li, i) => {
+        const d = i - c;
+        const w = Math.max(0, 1 - Math.abs(d));
+        const scale = 1 + (TOOLKIT_LIT_SCALE - 1) * w;
+        gsap.set(li, {
+          y: (i - c) * row,
+          x: Math.max(0, bend(d)) * k,
+          scale,
+          force3D: true,
+        });
+        const t = w * w * (3 - 2 * w); // smoothstep blend, their feel
+        const alpha = 0.13 + (1 - 0.13) * t;
+        gsap.set(spans[i], { color: `rgba(243, 243, 237, ${alpha.toFixed(3)})` });
+      });
+    };
+
+    place();
+
+    // One-shot fade-in, their rootMargin.
+    let observer;
+    if ('IntersectionObserver' in window) {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries[0].isIntersecting || entries[0].boundingClientRect.bottom < 0) {
+            block.classList.add('inview');
+            observer.disconnect();
+          }
+        },
+        { rootMargin: '0px 0px 50% 0px' },
+      );
+      observer.observe(block);
+    } else {
+      block.classList.add('inview');
+    }
+
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let stRoll;
+    let stPin;
+    if (!reduced) {
+      // Their pairing: a pin on the stage + a roll trigger that maps progress
+      // onto the word index while pinned.
+      stPin = ScrollTrigger.create({
+        trigger: pin,
+        start: 'center center',
+        end: () => `+=${window.innerHeight * TOOLKIT_PIN_FOR}`,
+        pin: true,
+        invalidateOnRefresh: true,
+      });
+      stRoll = ScrollTrigger.create({
+        trigger: pin,
+        start: 'center 80%',
+        end: () => `+=${window.innerHeight * (0.3 + TOOLKIT_PIN_FOR)}`,
+        refreshPriority: -1,
+        onUpdate: (self) => {
+          line = (self.progress - 0.5) * 2 * ((n - 1) / 2);
+          place();
+        },
+        onRefresh: (self) => {
+          line = (self.progress - 0.5) * 2 * ((n - 1) / 2);
+          place();
+        },
+      });
+      // Their `roll(st)` boot: snap to the trigger's actual progress instead
+      // of assuming the middle word.
+      line = (stRoll.progress - 0.5) * 2 * ((n - 1) / 2);
+      place();
+    }
+
+    const onResize = () => place();
+    window.addEventListener('resize', onResize);
+
+    // Their deco layer: the blob's top tracks the lit word's line, and it
+    // spins continuously while scrolling — turn advances with direction and
+    // a velocity "push" that eases out (their toolkitSpin / toolkitSpinScroll).
+    const deco = decoRef.current;
+    let stopSpin = () => {};
+    if (deco && !reduced) {
+      gsap.set(deco, { transformOrigin: '0% 0%' });
+      const level = () => {
+        const list = pin.querySelector('.toolkit-words');
+        if (!list) return;
+        const y = list.getBoundingClientRect().top + list.getBoundingClientRect().height * 0.45;
+        const p = pin.getBoundingClientRect();
+        deco.style.top = `${y - p.top}px`;
+      };
+      level();
+      window.addEventListener('resize', level);
+
+      let turn = 0;
+      let push = 0;
+      let way = 1;
+      let lastY = window.scrollY;
+      let seen = false;
+      let io;
+      if ('IntersectionObserver' in window) {
+        io = new IntersectionObserver(
+          (entries) => {
+            seen = entries[0].isIntersecting;
+            lastY = window.scrollY;
+          },
+          { rootMargin: '100px 0px' },
+        );
+        io.observe(block);
+      } else {
+        seen = true;
+      }
+
+      const spin = (time, dt) => {
+        if (!document.body.contains(block)) {
+          gsap.ticker.remove(spin);
+          return;
+        }
+        if (!seen) return;
+        const y = window.scrollY;
+        const lenis = window.__lenis;
+        const v = lenis && typeof lenis.velocity === 'number' ? lenis.velocity : y - lastY;
+        lastY = y;
+        if (Math.abs(v) > 0.5) way = v > 0 ? 1 : -1;
+        push += (gsap.utils.clamp(-5, 5, v * 0.1) - push) * 0.12;
+        turn += way * 24 * (dt || 16.7) / 1000 + push;
+        gsap.set(deco, { rotation: turn });
+      };
+      gsap.ticker.add(spin);
+      stopSpin = () => {
+        gsap.ticker.remove(spin);
+        io?.disconnect();
+        window.removeEventListener('resize', level);
+      };
+    }
+
+    return () => {
+      window.removeEventListener('resize', onResize);
+      stopSpin();
+      observer?.disconnect();
+      stPin?.kill();
+      stRoll?.kill();
+    };
+  }, []);
+
+  return (
+    <section className="toolkit-block" ref={blockRef} aria-label="Who Parallax is for">
+      <div className="toolkit-pin" ref={pinRef}>
+        {/* Their .decos layer: the 3D blob sits right of the words, floats on
+            a loop, spins with scroll velocity, and its top tracks the lit
+            word's line (their level()). */}
+        <div className="toolkit-decos" aria-hidden="true">
+          <div className="toolkit-deco" ref={decoRef}>
+            <div className="toolkit-deco-reveal">
+              <div className="toolkit-deco-float">
+                <img src={TOOLKIT_BLOB} alt="" width="462" height="472" loading="lazy" />
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="toolkit-stage">
+          <div className="toolkit-label">This convention is for:</div>
+          <ul className="toolkit-words">
+            {TOOLKIT_WORDS.map((word) => (
+              <li key={word}>
+                <span>{word}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The story band — faithful port of ttm.supply's `.aboutBlock` +
+ * `.communityBlock` (reference/ttm-supply/RESEARCH.md). A huge centered
+ * statement with inline avatars woven into the sentence (hover spreads them
+ * and shows name tooltips), the middle clause muted, and a hairline rule
+ * strip below whose two halves draw outward from the centre on reveal.
+ */
+// In-sentence avatars (after "We") — Midhun appears only in the crew strip.
+const STORY_AVATARS = [
+  { src: 'images/team/chairperson.jpg', name: 'Kaladharan Lal' },
+  { src: 'images/team/secretary.jpg', name: 'Sandra' },
+];
+
+// The crew strip keeps the full trio.
+const CREW_AVATARS = [
+  { src: 'images/team/Midhunkm.jpg', name: 'Midhun K M' },
+  { src: 'images/team/chairperson.jpg', name: 'Kaladharan Lal' },
+  { src: 'images/team/secretary.jpg', name: 'Sandra' },
+];
+
+function useInviewOnce(ref, rootMargin = '0px 0px -10% 0px') {
+  useEffect(() => {
+    const root = ref.current;
+    if (!root) return undefined;
+    if (!('IntersectionObserver' in window)) {
+      root.classList.add('inview');
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting || entry.boundingClientRect.bottom < 0) {
+            entry.target.classList.add('inview');
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { rootMargin },
+    );
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [ref, rootMargin]);
+}
+
+function HomeStory() {
+  const ref = useRef(null);
+  useInviewOnce(ref);
+
+  return (
+    <>
+      <section className="story-block" ref={ref} aria-label="What Parallax is about">
+        <div className="story-inner">
+          <div className="story-subtitle">So what&rsquo;s Parallax about?</div>
+          <h2 className="story-title">
+            We{' '}
+            <span className="story-people" style={{ '--n': STORY_AVATARS.length }}>
+              {STORY_AVATARS.map((person, i) => (
+                <Link
+                  to="/team"
+                  className="story-person"
+                  style={{ '--i': i }}
+                  key={person.name}
+                  aria-label={person.name}
+                >
+                  <img src={`${import.meta.env.BASE_URL}${person.src}`} alt="" loading="lazy" />
+                  <span className="story-name">{person.name}</span>
+                </Link>
+              ))}
+            </span>{' '}
+            are here to bring together ideas, talent, and ISTE chapters from across the state. This is Parallax 2027, the 25th ISTE State Convention.
+          </h2>
+        </div>
+      </section>
+
+      <section className="crew-block" aria-label="Join the convention">
+        <div className="crew-inner">
+          <Link to="/pass" className="crew-row">
+            <span className="crew-rule" aria-hidden="true" />
+            <span className="crew-cluster">
+              <span className="crew-people" aria-hidden="true">
+                {CREW_AVATARS.map((person) => (
+                  <img
+                    key={person.name}
+                    src={`${import.meta.env.BASE_URL}${person.src}`}
+                    alt=""
+                    loading="lazy"
+                  />
+                ))}
+                <span className="crew-badge">
+                  <img
+                    className="crew-badge-p"
+                    src={`${import.meta.env.BASE_URL}favicon-192x192.png`}
+                    alt=""
+                    loading="lazy"
+                  />
+                </span>
+              </span>
+              <span className="crew-label">Join</span>
+              <span className="crew-text">the Parallax crew</span>
+            </span>
+            <span className="crew-rule" aria-hidden="true" />
+          </Link>
+        </div>
+      </section>
+    </>
+  );
 }
 
 function PassHighlightSection({ policy }) {
@@ -849,6 +1250,7 @@ export function Home() {
 
   // Initialize hardware-accelerated parallax layer scrub down the page
   useParallaxScroll();
+  useHomeMotion();
 
   useEffect(() => {
     const stack = heroStackRef.current;
@@ -933,6 +1335,7 @@ export function Home() {
           />
         </div>
       </div>
+      <HomeStory />
       {/* Three framed entry points into the convention. The full catalogue
           lives on /events so the homepage stays a preview. */}
       <section
@@ -959,13 +1362,13 @@ export function Home() {
 
         <div className="px-stage-inner">
           <header className="px-preview-head">
-            <span className="px-preview-kicker">{edition.name}</span>
-            <h2 id="px-preview-title">
+            <span className="px-preview-kicker" data-mo="scramble">{edition.name}</span>
+            <h2 id="px-preview-title" data-mo="chars">
               Pick your <em>path.</em>
             </h2>
           </header>
 
-          <div className="px-grid">
+          <div className="px-grid" data-mo="stagger">
             <PreviewCard
               mascotTarget="home-edition"
               mascotHover="New here? The About card is your best first click."
@@ -1004,6 +1407,10 @@ export function Home() {
         </div>
       </section>
 
+      {/* The toolkit roll — TTM's pinned word ticker (reference §5): the list
+          bends around the label and rolls through while the stage is pinned. */}
+      <HomeToolkit />
+
       {announcements.filter((item) => item.showOnHome).map((item) => (
         <section
           key={item.id}
@@ -1011,7 +1418,7 @@ export function Home() {
           aria-label={`Announcement: ${item.title}`}
           onPointerEnter={() => mascotSay('Fresh from the organisers, worth a skim.')}
         >
-          <div className="px-about-container px-about-visual-grid">
+          <div className="px-about-container px-about-visual-grid" data-mo="stagger">
             <div className="px-about-visual-media">
               {resolveImageUrl(item.bannerUrl, 1200) ? (
                 <img
@@ -1058,24 +1465,19 @@ export function Home() {
               {item.ctaUrl ? (
                 <div style={{ marginTop: '14px' }}>
                   {item.ctaUrl.startsWith('/') ? (
-                    <Link
-                      to={item.ctaUrl}
-                      className="btn-machined"
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '9px 16px', fontSize: '13px' }}
-                    >
+                    <Link to={item.ctaUrl} className="login-machined-btn is-gold">
                       <span>{item.ctaLabel || 'View details'}</span>
-                      <ArrowRight size={14} />
+                      <ArrowRight size={14} strokeWidth={2} />
                     </Link>
                   ) : (
                     <a
                       href={item.ctaUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="btn-machined"
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '9px 16px', fontSize: '13px' }}
+                      className="login-machined-btn is-gold"
                     >
                       <span>{item.ctaLabel || 'Open link'}</span>
-                      <ArrowRight size={14} />
+                      <ArrowRight size={14} strokeWidth={2} />
                     </a>
                   )}
                 </div>
@@ -1092,13 +1494,13 @@ export function Home() {
           onPointerEnter={() => mascotSay('Fresh from the organisers, worth a skim.')}
         >
           <div className="px-about-container">
-            <div style={{ marginBottom: 24 }}>
+            <div style={{ marginBottom: 24 }} data-mo="stagger">
               <span className="px-about-acid-tag">BULLETIN &amp; UPDATES</span>
               <h2 style={{ margin: '10px 0 0 0', fontSize: 'clamp(24px, 3vw, 34px)' }}>
                 From the organisers
               </h2>
             </div>
-            <div style={{ display: 'grid', gap: 28 }}>
+            <div style={{ display: 'grid', gap: 28 }} data-mo="stagger">
               {announcements
                 .filter((item) => !item.showOnHome)
                 .map((item) => (
@@ -1160,22 +1562,20 @@ export function Home() {
                           {item.ctaUrl.startsWith('/') ? (
                             <Link
                               to={item.ctaUrl}
-                              className="btn-machined"
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '9px 16px', fontSize: '13px' }}
+                              className="login-machined-btn is-gold"
                             >
                               <span>{item.ctaLabel || 'View details'}</span>
-                              <ArrowRight size={14} />
+                              <GsapArrowIcon size={15} />
                             </Link>
                           ) : (
                             <a
                               href={item.ctaUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="btn-machined"
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '9px 16px', fontSize: '13px' }}
+                              className="login-machined-btn is-gold"
                             >
                               <span>{item.ctaLabel || 'Open link'}</span>
-                              <ArrowRight size={14} />
+                              <GsapArrowIcon size={15} />
                             </a>
                           )}
                         </div>
@@ -1232,8 +1632,367 @@ function useCountdown(targetIso) {
   };
 }
 
+const ODOMETER_DIGITS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+
+/**
+ * Rolling digit columns. React owns the markup (a column per digit, 0-9 stacked)
+ * and GSAP only translates the strip, so no React-rendered text is ever written
+ * to. The real value is exposed once through a visually hidden copy.
+ */
+function Odometer({ value, className = '' }) {
+  const ref = useRef(null);
+  const text = value == null ? '' : String(value);
+  const numeric = /^\d{1,6}$/.test(text);
+
+  // Only the reduced-motion end state lives here; the page hook owns the roll.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !numeric || !prefersReducedMotion()) return undefined;
+    el.querySelectorAll('.odo-strip').forEach((strip) =>
+      gsap.set(strip, { yPercent: -Number(strip.dataset.digit) * 10 }),
+    );
+    return undefined;
+  }, [numeric, text]);
+
+  if (!numeric) {
+    return <span className={`odo-plain ${className}`.trim()}>{text}</span>;
+  }
+
+  return (
+    <span className={`odo ${className}`.trim()} ref={ref}>
+      <span className="sr-only">{text}</span>
+      <span className="odo-visual" aria-hidden="true">
+        {text.split('').map((char, index) => (
+          <span className="odo-digit" key={`${char}-${index}`}>
+            <span className="odo-strip" data-digit={char}>
+              {ODOMETER_DIGITS.map((digit) => (
+                <span key={digit}>{digit}</span>
+              ))}
+            </span>
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * About choreography.
+ * - Hero: masked character rise on the static first word plus a line lift for
+ *   Hero text now runs the shared gsap.com choreography inside <PageScene>.
+ * - Mission band: the heading pins while its words light up, the supporting
+ *   paragraph follows at a lower opacity thresh.
+ * - Proof band: odometer counters (self-animating component), a clip + scale
+ *   settle on the campus photo, and dossier rows entering from opposite sides.
+ * Cursor effects are gated to fine pointers; reduced motion keeps everything
+ * static; every scope is reverted by matchMedia.
+ */
+function useAboutMotion(rootRef, dataKey) {
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root || prefersReducedMotion()) return undefined;
+
+    let imageHandler = null;
+    let frame = 0;
+
+    const buildManifesto = (horizontal) => {
+      const section = root.querySelector('.px-manifesto');
+      const pinEl = root.querySelector('.px-manifesto__pin');
+      const rail = root.querySelector('.px-manifesto__rail');
+      if (!section || !pinEl || !rail) return;
+
+      const beats = Array.from(rail.querySelectorAll('.px-manifesto__beat'));
+      if (!beats.length) return;
+
+      // ScrollTrigger writes inline size/transform on the pin while it is active.
+      // A viewport switch or a data rebuild can leave those behind, so every
+      // build starts from a clean element.
+      pinEl.removeAttribute('style');
+      rail.removeAttribute('style');
+
+      const meter = root.querySelector('.px-manifesto__meter-line i');
+      let master = null;
+
+      if (horizontal) {
+        master = gsap.timeline({
+          scrollTrigger: {
+            trigger: section,
+            start: 'top top',
+            end: () => `+=${Math.round(window.innerHeight * beats.length * 0.55)}`,
+            pin: pinEl,
+            anticipatePin: 1,
+            scrub: 1,
+            invalidateOnRefresh: true,
+          },
+        });
+        // Each beat is a slice of the rail, so the track only travels
+        // (beats - 1) / beats of its own width.
+        const travel = -(100 * (beats.length - 1)) / beats.length;
+        master.to(rail, { xPercent: travel, ease: 'none', duration: beats.length - 1 }, 0);
+        if (meter) {
+          master.fromTo(meter, { scaleX: 0 }, { scaleX: 1, ease: 'none', duration: beats.length - 1 }, 0);
+        }
+        // Beat 01 is already framed when the pin engages: its counters read
+        // their final values immediately, so the section never looks broken
+        // or half-drawn on arrival.
+        const first = beats[0];
+        first.querySelectorAll('.odo-strip').forEach((strip) => {
+          gsap.set(strip, { yPercent: -Number(strip.dataset.digit) * 10 });
+        });
+        first.querySelectorAll('.px-manifesto__mark').forEach((mark) => {
+          gsap.set(mark, { clipPath: 'inset(0% 0% 0% 0%)' });
+        });
+      }
+
+      const route = root.querySelector('.px-manifesto__route');
+      const orb = root.querySelector('.px-manifesto__orb');
+      root.querySelectorAll('.px-manifesto__shape.is-ring').forEach((ring) => {
+        gsap.to(ring, { rotate: 360, duration: 40, repeat: -1, ease: 'none', transformOrigin: '50% 50%' });
+      });
+
+      beats.forEach((beat, index) => {
+        const lines = beat.querySelectorAll('.px-manifesto__line-inner');
+        const art = beat.querySelector('.px-manifesto__art-inner');
+        const marks = beat.querySelectorAll('.px-manifesto__mark');
+        const shapes = beat.querySelectorAll('.px-manifesto__shape');
+        const strips = beat.querySelectorAll('.odo-strip');
+
+        // The first beat is already framed when the pin starts, so its copy is
+        // never hidden; the mobile stack has no rail, so every beat gets a
+        // vertical trigger there.
+        const framed = Boolean(master) && index === 0;
+        const tl = gsap.timeline(
+          master ? {} : { scrollTrigger: { trigger: beat, start: 'top 75%', once: true } },
+        );
+        const showCopy = !master || index > 0;
+
+        // Ghost index numeral: a huge hairline digit filling the beat's empty
+        // field, sliding in with its beat.
+        const ghost = beat.querySelector('.px-manifesto__ghost');
+        if (ghost && !framed) {
+          tl.from(ghost, { autoAlpha: 0, x: 60, duration: 0.9, ease: 'power4.out' }, 0);
+        }
+
+        // Ambient float on the art column keeps every beat alive even while
+        // the pin holds still — no dead frames anywhere in the scroll.
+        const artCol = beat.querySelector('.px-manifesto__art');
+        if (artCol) {
+          gsap.to(artCol, {
+            y: -12,
+            duration: 3.2 + index * 0.35,
+            repeat: -1,
+            yoyo: true,
+            ease: 'sine.inOut',
+          });
+        }
+
+        if (showCopy && lines.length) {
+          const eyebrow = beat.querySelector('.px-manifesto__eyebrow');
+          if (eyebrow) {
+            tl.fromTo(
+              eyebrow,
+              { autoAlpha: 0, y: 16 },
+              { autoAlpha: 1, y: 0, duration: 0.4, ease: 'power3.out' },
+              0,
+            );
+          }
+          tl.fromTo(
+            lines,
+            { yPercent: 120, rotate: 3 },
+            { yPercent: 0, rotate: 0, duration: 0.5, ease: 'power4.out', stagger: 0.07 },
+            0,
+          );
+        }
+        if (showCopy && art) {
+          tl.fromTo(
+            art,
+            { xPercent: 45, yPercent: 35, rotate: 16, scale: 0.45, opacity: 0 },
+            { xPercent: 0, yPercent: 0, rotate: 0, scale: 1, opacity: 1, duration: 0.65, ease: 'power4.out' },
+            0.04,
+          );
+        }
+        if (!framed && marks.length) {
+          tl.fromTo(
+            marks,
+            { clipPath: 'inset(0% 100% 0% 0%)' },
+            { clipPath: 'inset(0% 0% 0% 0%)', duration: 0.35, ease: 'none' },
+            0.24,
+          );
+        }
+        if (shapes.length) {
+          tl.fromTo(
+            shapes,
+            { rotate: -28, scale: 0.5, opacity: 0 },
+            { rotate: 0, scale: 1, opacity: 1, duration: 0.6, ease: 'back.out(1.4)', stagger: 0.06 },
+            0.06,
+          );
+        }
+        if (!framed && strips.length) {
+          tl.to(
+            strips,
+            {
+              yPercent: (i, el) => -Number(el.dataset.digit) * 10,
+              duration: 0.5,
+              ease: 'power4.out',
+              stagger: 0.05,
+            },
+            0.16,
+          );
+        }
+        if (route) {
+          tl.fromTo(route, { drawSVG: '0% 0%' }, { drawSVG: '0% 100%', duration: 0.5, ease: 'none' }, 0.18);
+        }
+        if (orb && route) {
+          tl.to(
+            orb,
+            {
+              motionPath: { path: route, alignOrigin: [0.5, 0.5], autoRotate: true },
+              duration: 0.5,
+              ease: 'none',
+            },
+            0.18,
+          );
+        }
+
+        if (master) master.add(tl, index === 0 ? 0 : index - 0.5);
+      });
+    };
+
+    const buildBands = () => {
+      const media = root.querySelector('.px-about-visual-media');
+      const mediaImg = media ? media.querySelector('img') : null;
+      if (media) {
+        const tl = gsap.timeline({
+          scrollTrigger: { trigger: media, start: 'top 90%', end: 'top 40%', scrub: 1 },
+        });
+        tl.fromTo(
+          media,
+          { clipPath: 'inset(0% 0% 16% 0%)' },
+          { clipPath: 'inset(0% 0% 0% 0%)', ease: 'none' },
+          0,
+        );
+        if (mediaImg) {
+          tl.fromTo(mediaImg, { scale: 1.14 }, { scale: 1, ease: 'none', force3D: true }, 0);
+        }
+      }
+
+      root.querySelectorAll('.px-about-visual-facts > div').forEach((row) => {
+        const label = row.querySelector('span');
+        const value = row.querySelector('b');
+        const tl = gsap.timeline({
+          scrollTrigger: { trigger: row, start: 'top 92%', once: true },
+        });
+        tl.fromTo(
+          row,
+          { opacity: 0, clipPath: 'inset(0% 0% 100% 0%)' },
+          { opacity: 1, clipPath: 'inset(0% 0% 0% 0%)', duration: 0.7, ease: 'power4.out' },
+        );
+        if (label) {
+          tl.fromTo(
+            label,
+            { x: -12, opacity: 0 },
+            { x: 0, opacity: 1, duration: 0.6, ease: 'power4.out' },
+            0.08,
+          );
+        }
+        if (value) {
+          tl.fromTo(
+            value,
+            { x: 12, opacity: 0 },
+            { x: 0, opacity: 1, duration: 0.6, ease: 'power4.out' },
+            0.08,
+          );
+        }
+      });
+    };
+
+    const mm = gsap.matchMedia();
+
+    // Floating decos drift on their CSS loop; this adds the TTM-style scroll
+    // velocity spin on top. matchMedia owns the cleanup.
+    mm.add('(prefers-reduced-motion: no-preference)', () => {
+      const decos = root.querySelectorAll('.px-manifesto__deco');
+      if (!decos.length) return undefined;
+      let turn = 0;
+      let lastY = window.scrollY;
+      const spin = (time, dt) => {
+        if (!document.body.contains(root)) return;
+        const y = window.scrollY;
+        const lenis = window.__lenis;
+        const v = lenis && typeof lenis.velocity === 'number' ? lenis.velocity : y - lastY;
+        lastY = y;
+        turn += gsap.utils.clamp(-4, 4, v * 0.02) + (dt || 16.7) * 0.002;
+        gsap.set(decos, { rotation: turn });
+      };
+      gsap.ticker.add(spin);
+      return () => gsap.ticker.remove(spin);
+    });
+
+    mm.add('(min-width: 768px)', () => {
+      buildManifesto(true);
+      buildBands();
+    });
+
+    mm.add('(max-width: 767px)', () => {
+      buildManifesto(false);
+      buildBands();
+    });
+
+    mm.add('(hover: hover) and (pointer: fine)', () => {
+      const teardown = [];
+      root.querySelectorAll('.px-about-inline-link').forEach((link) => {
+        const arrow = link.querySelector('svg');
+        if (!arrow) return;
+        const nudge = gsap.quickTo(arrow, 'x', { duration: 0.35, ease: 'power2.out' });
+        const enter = () => nudge(4);
+        const leave = () => nudge(0);
+        link.addEventListener('pointerenter', enter);
+        link.addEventListener('pointerleave', leave);
+        teardown.push(() => {
+          link.removeEventListener('pointerenter', enter);
+          link.removeEventListener('pointerleave', leave);
+        });
+      });
+      return () => teardown.forEach((off) => off());
+    });
+
+    const heroImage = root.querySelector('.px-about-visual-media img');
+    if (heroImage && !heroImage.complete) {
+      imageHandler = () => ScrollTrigger.refresh();
+      heroImage.addEventListener('load', imageHandler, { once: true });
+    }
+    frame = requestAnimationFrame(() => ScrollTrigger.refresh());
+    // The pinned rail needs a measured layout; fonts and late images both move
+    // it, so refresh once the real metrics are in.
+    const lateRefresh = window.setTimeout(() => ScrollTrigger.refresh(), 320);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => ScrollTrigger.refresh());
+    window.addEventListener('load', ScrollTrigger.refresh);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(lateRefresh);
+      window.removeEventListener('load', ScrollTrigger.refresh);
+      if (heroImage && imageHandler) heroImage.removeEventListener('load', imageHandler);
+      mm.revert();
+    };
+  }, [rootRef, dataKey]);
+}
+
 export function About() {
   const { edition, policy, slug } = useSite();
+  const rootRef = useRef(null);
+  // The manifesto pins only on desktop. Rebuilding on the breakpoint keeps the
+  // pin (and its inline sizes) from surviving a window resize into mobile.
+  const [wideLayout, setWideLayout] = useState(
+    () => typeof window === 'undefined' || window.matchMedia('(min-width: 768px)').matches,
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onChange = (event) => setWideLayout(event.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const countdown = useCountdown(edition?.startsAt);
   const catalogue = useAsync(() => publicApi.events(slug, { pageSize: 1 }), [slug], {
     enabled: Boolean(slug),
@@ -1259,8 +2018,15 @@ export function About() {
 
   const ABOUT_VISUAL = `${import.meta.env.BASE_URL}images/nssce-main-campus.jpg`;
 
+  // Rebuild once the live numbers land so the digit columns get measured in
+  // their final layout instead of as the placeholder text.
+  useAboutMotion(
+    rootRef,
+    `${dayCount}|${catalogue.loading ? 'loading' : (eventTotal ?? '')}|${policy?.includedEventCount ?? ''}|${wideLayout ? 'wide' : 'narrow'}`,
+  );
+
   return (
-    <div className="page-scene-page">
+    <div className="page-scene-page" ref={rootRef}>
       <PageScene bg={BACKGROUND_ART} mascot={MASCOT_ART}>
         <PageTitle
           kicker="About"
@@ -1275,47 +2041,282 @@ export function About() {
         />
       </PageScene>
 
-      {/* Band 1: Unboxed editorial heading + counter row */}
+      {/* Band 1: pinned manifesto — one fact per scroll step */}
       <section
-        className="px-about-intro-band"
+        className="px-manifesto"
+        aria-label="The convention in five beats"
         onPointerEnter={() => mascotSay('Two days, one campus, the whole thing in a nutshell.')}
       >
-        <div className="px-about-container">
-          <div className="px-about-intro-head">
-            <h2>TWO DAYS OF STUDENT ENGINEERING ON ONE CAMPUS</h2>
-            <p>
-              {edition?.name || 'Parallax 2027'} is organised by {edition?.organizer || 'ISTE'} at{' '}
-              {placeLabel(edition?.host, edition?.city) || 'NSS College of Engineering, Palakkad'}.
-              Every workshop, competition, room assignment, and fee on this site comes straight from
-              the live organiser catalogue.
-            </p>
+        <div className="px-manifesto__pin">
+          <svg className="px-manifesto__sprite" aria-hidden="true" focusable="false">
+            <defs>
+              <linearGradient id="pxTimerG" x1="-7.78" y1="17.81" x2="63.25" y2="31" gradientUnits="userSpaceOnUse">
+                <stop offset="0.02" stopColor="#EDBEFF" />
+                <stop offset="0.84" stopColor="#8E78DA" />
+              </linearGradient>
+              <radialGradient id="pxFlowerG" cx="0.34" cy="0.28" r="0.86">
+                <stop stopColor="#FFE2F2" />
+                <stop offset="0.55" stopColor="#FFADDA" />
+                <stop offset="0.79" stopColor="#FF7CC5" />
+                <stop offset="1" stopColor="#F84FAC" />
+              </radialGradient>
+              <radialGradient id="pxFlowerShadeG" cx="0.12" cy="0.88" r="0.92">
+                <stop stopColor="#E193FF" />
+                <stop offset="0.72" stopColor="#8E78DA" />
+                <stop offset="1" stopColor="#BAA3E2" />
+              </radialGradient>
+              <radialGradient id="pxDomeG" cx="0.3" cy="0.88" r="0.95">
+                <stop offset="0.38" stopColor="#D1FFBC" />
+                <stop offset="0.74" stopColor="#0AE448" />
+                <stop offset="1" stopColor="#0AA3E4" />
+              </radialGradient>
+              <linearGradient id="pxRingG" x1="10" y1="10" x2="190" y2="190" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stopColor="#7BE8FF" />
+                <stop offset="0.45" stopColor="#8E8BFF" />
+                <stop offset="0.75" stopColor="#FF9BD2" />
+                <stop offset="1" stopColor="#FFD1E8" />
+              </linearGradient>
+              <linearGradient id="pxDiamondG" x1="-35.7" y1="-8.17" x2="74.42" y2="35.09" gradientUnits="userSpaceOnUse">
+                <stop offset="0.43" stopColor="#FF8709" />
+                <stop offset="0.79" stopColor="#F7BDF8" />
+              </linearGradient>
+
+              <symbol id="pxShapeTimer" viewBox="0 0 52 62">
+                <path d="M29.25 28.19c-1.53 1.57-1.53 4.06 0 5.62l21.05 21.38c2.49 2.53.7 6.81-2.85 6.81H4.55c-3.55 0-5.34-4.28-2.85-6.81l21.05-21.38c1.53-1.56 1.53-4.05 0-5.62L1.7 6.81C-.79 4.28 1 0 4.55 0h42.9c3.55 0 5.34 4.28 2.85 6.81L29.25 28.19Z" fill="url(#pxTimerG)" />
+              </symbol>
+              <symbol id="pxShapeFlower" viewBox="0 0 248 248">
+                <path fillRule="evenodd" clipRule="evenodd" d="M62 124C27.76 124 0 151.76 0 186c0 34.24 27.76 62 62 62 34.24 0 62-27.76 62-62 0 34.24 27.76 62 62 62s62-27.76 62-62c0-34.24-27.76-62-62-62 34.24 0 62-27.76 62-62C248 27.76 220.24 0 186 0c-34.24 0-62 27.76-62 62C124 27.76 96.24 0 62 0 27.76 0 0 27.76 0 62s27.76 62 62 62Z" fill="url(#pxFlowerG)" />
+                <path fillRule="evenodd" clipRule="evenodd" d="M62 124C27.76 124 0 151.76 0 186c0 34.24 27.76 62 62 62 34.24 0 62-27.76 62-62 0 34.24 27.76 62 62 62s62-27.76 62-62c0-34.24-27.76-62-62-62 34.24 0 62-27.76 62-62C248 27.76 220.24 0 186 0c-34.24 0-62 27.76-62 62C124 27.76 96.24 0 62 0 27.76 0 0 27.76 0 62s27.76 62 62 62Z" fill="url(#pxFlowerShadeG)" opacity="0.55" />
+              </symbol>
+              <symbol id="pxShapeRing" viewBox="0 0 200 200">
+                <path fillRule="evenodd" clipRule="evenodd" fill="url(#pxRingG)" d="M100 22a78 78 0 1 1 0 156 78 78 0 0 1 0-156Zm0 36a42 42 0 1 0 0 84 42 42 0 0 0 0-84Z" />
+              </symbol>
+              <symbol id="pxShapeDiamond" viewBox="0 0 60 60">
+                <path d="M27.17 1.83a4 4 0 0 1 5.66 0l25.34 25.34a4 4 0 0 1 0 5.66L32.83 58.17a4 4 0 0 1-5.66 0L1.83 32.83a4 4 0 0 1 0-5.66L27.17 1.83Z" fill="url(#pxDiamondG)" />
+              </symbol>
+            </defs>
+          </svg>
+
+          <div className="px-manifesto__rail">
+            <article className="px-manifesto__beat is-days" data-index="01">
+              <span className="px-manifesto__ghost" aria-hidden="true">01</span>
+              <div className="px-manifesto__copy-col">
+                <div className="px-manifesto__eyebrow"><svg className="px-manifesto__brace" viewBox="0 0 27 78" aria-hidden="true" focusable="false"><path fill="currentColor" d="M26.52 77.21h-5.75c-6.83 0-12.38-5.56-12.38-12.38V48.38C8.39 43.76 4.63 40 .01 40v-4c4.62 0 8.38-3.76 8.38-8.38V12.4C8.38 5.56 13.94 0 20.77 0h5.75v4h-5.75c-4.62 0-8.38 3.76-8.38 8.38V27.6c0 4.34-2.25 8.17-5.64 10.38 3.39 2.21 5.64 6.04 5.64 10.38v16.45c0 4.62 3.76 8.38 8.38 8.38h5.75v4.02Z"/></svg><span className="px-manifesto__eyebrow-label">01 / Dates</span><svg className="px-manifesto__brace is-close" viewBox="0 0 27 78" aria-hidden="true" focusable="false"><path fill="currentColor" d="M26.52 77.21h-5.75c-6.83 0-12.38-5.56-12.38-12.38V48.38C8.39 43.76 4.63 40 .01 40v-4c4.62 0 8.38-3.76 8.38-8.38V12.4C8.38 5.56 13.94 0 20.77 0h5.75v4h-5.75c-4.62 0-8.38 3.76-8.38 8.38V27.6c0 4.34-2.25 8.17-5.64 10.38 3.39 2.21 5.64 6.04 5.64 10.38v16.45c0 4.62 3.76 8.38 8.38 8.38h5.75v4.02Z"/></svg></div>
+
+              <div className="px-manifesto__decos" aria-hidden="true">
+                <svg className="px-manifesto__deco" style={{ left: '60%', top: '66%', width: 'clamp(26px, 2.6vw, 50px)', '--d': '8.5s' }} viewBox="0 0 60 60"><use href="#pxShapeDiamond" /></svg>
+                <svg className="px-manifesto__deco" style={{ left: '52%', top: '24%', width: 'clamp(34px, 3.4vw, 66px)', '--d': '11s', '--dl': '-3s' }} viewBox="0 0 200 200"><use href="#pxShapeRing" /></svg>
+                <svg className="px-manifesto__deco" style={{ left: '58%', top: '18%', width: 'clamp(22px, 2.2vw, 42px)', '--d': '9.5s', '--dl': '-5s' }} viewBox="0 0 52 62"><use href="#pxShapeTimer" /></svg>
+              </div>
+                <h2 className="px-manifesto__title">
+                  <span className="px-manifesto__line">
+                    <span className="px-manifesto__line-inner">Two</span>
+                  </span>
+                  <span className="px-manifesto__line">
+                    <span className="px-manifesto__line-inner">
+                      <em className="is-key">
+                        Days
+                        <span className="px-manifesto__mark" aria-hidden="true" />
+                      </em>
+                    </span>
+                  </span>
+                </h2>
+                <p className="px-manifesto__copy">{dateRange(edition?.startsAt, edition?.endsAt)}</p>
+              </div>
+              <div className="px-manifesto__art">
+                <div className="px-manifesto__art-inner" aria-hidden="true">
+                  <svg className="px-manifesto__shape is-timer" viewBox="0 0 52 62">
+                    <use href="#pxShapeTimer" />
+                  </svg>
+                </div>
+                <div className="px-about-counter-item px-manifesto__stat">
+                  <b>
+                    <Odometer value={String(dayCount).padStart(2, '0')} />
+                  </b>
+                  <span>Days on campus</span>
+                </div>
+              </div>
+            </article>
+
+            <article className="px-manifesto__beat is-brief" data-index="02">
+              <span className="px-manifesto__ghost" aria-hidden="true">02</span>
+              <div className="px-manifesto__copy-col">
+                <div className="px-manifesto__eyebrow"><svg className="px-manifesto__brace" viewBox="0 0 27 78" aria-hidden="true" focusable="false"><path fill="currentColor" d="M26.52 77.21h-5.75c-6.83 0-12.38-5.56-12.38-12.38V48.38C8.39 43.76 4.63 40 .01 40v-4c4.62 0 8.38-3.76 8.38-8.38V12.4C8.38 5.56 13.94 0 20.77 0h5.75v4h-5.75c-4.62 0-8.38 3.76-8.38 8.38V27.6c0 4.34-2.25 8.17-5.64 10.38 3.39 2.21 5.64 6.04 5.64 10.38v16.45c0 4.62 3.76 8.38 8.38 8.38h5.75v4.02Z"/></svg><span className="px-manifesto__eyebrow-label">02 / Programme</span><svg className="px-manifesto__brace is-close" viewBox="0 0 27 78" aria-hidden="true" focusable="false"><path fill="currentColor" d="M26.52 77.21h-5.75c-6.83 0-12.38-5.56-12.38-12.38V48.38C8.39 43.76 4.63 40 .01 40v-4c4.62 0 8.38-3.76 8.38-8.38V12.4C8.38 5.56 13.94 0 20.77 0h5.75v4h-5.75c-4.62 0-8.38 3.76-8.38 8.38V27.6c0 4.34-2.25 8.17-5.64 10.38 3.39 2.21 5.64 6.04 5.64 10.38v16.45c0 4.62 3.76 8.38 8.38 8.38h5.75v4.02Z"/></svg></div>
+
+              <div className="px-manifesto__decos" aria-hidden="true">
+                <svg className="px-manifesto__deco" style={{ left: '56%', top: '70%', width: 'clamp(30px, 3vw, 58px)', '--d': '10s' }} viewBox="0 0 248 248"><use href="#pxShapeFlower" /></svg>
+                <svg className="px-manifesto__deco" style={{ left: '56%', top: '58%', width: 'clamp(24px, 2.4vw, 46px)', '--d': '8s', '--dl': '-2.5s' }} viewBox="0 0 60 60"><use href="#pxShapeDiamond" /></svg>
+                <svg className="px-manifesto__deco" style={{ left: '70%', top: '22%', width: 'clamp(32px, 3.2vw, 62px)', '--d': '12s', '--dl': '-6s' }} viewBox="0 0 200 200"><use href="#pxShapeRing" /></svg>
+              </div>
+                <h2 className="px-manifesto__title">
+                  <span className="px-manifesto__line">
+                    <span className="px-manifesto__line-inner">Of student</span>
+                  </span>
+                  <span className="px-manifesto__line">
+                    <span className="px-manifesto__line-inner">
+                      <em>Engineering</em>
+                    </span>
+                  </span>
+                </h2>
+                <p className="px-manifesto__copy">
+                  Every workshop, competition, room assignment, and fee on this site comes straight
+                  from the live organiser catalogue.
+                </p>
+              </div>
+              <div className="px-manifesto__art">
+                <div className="px-manifesto__art-inner" aria-hidden="true">
+                  <svg className="px-manifesto__shape is-flower" viewBox="0 0 248 248">
+                    <use href="#pxShapeFlower" />
+                  </svg>
+                </div>
+                <div className="px-about-counter-item px-manifesto__stat">
+                  <b>
+                    <Odometer
+                      value={
+                        catalogue.loading
+                          ? '...'
+                          : eventTotal != null
+                            ? String(eventTotal).padStart(2, '0')
+                            : '...'
+                      }
+                    />
+                  </b>
+                  <span>Live events</span>
+                </div>
+              </div>
+            </article>
+
+            <article className="px-manifesto__beat is-campus" data-index="03">
+              <span className="px-manifesto__ghost" aria-hidden="true">03</span>
+              <div className="px-manifesto__copy-col">
+                <div className="px-manifesto__eyebrow"><svg className="px-manifesto__brace" viewBox="0 0 27 78" aria-hidden="true" focusable="false"><path fill="currentColor" d="M26.52 77.21h-5.75c-6.83 0-12.38-5.56-12.38-12.38V48.38C8.39 43.76 4.63 40 .01 40v-4c4.62 0 8.38-3.76 8.38-8.38V12.4C8.38 5.56 13.94 0 20.77 0h5.75v4h-5.75c-4.62 0-8.38 3.76-8.38 8.38V27.6c0 4.34-2.25 8.17-5.64 10.38 3.39 2.21 5.64 6.04 5.64 10.38v16.45c0 4.62 3.76 8.38 8.38 8.38h5.75v4.02Z"/></svg><span className="px-manifesto__eyebrow-label">03 / Campus</span><svg className="px-manifesto__brace is-close" viewBox="0 0 27 78" aria-hidden="true" focusable="false"><path fill="currentColor" d="M26.52 77.21h-5.75c-6.83 0-12.38-5.56-12.38-12.38V48.38C8.39 43.76 4.63 40 .01 40v-4c4.62 0 8.38-3.76 8.38-8.38V12.4C8.38 5.56 13.94 0 20.77 0h5.75v4h-5.75c-4.62 0-8.38 3.76-8.38 8.38V27.6c0 4.34-2.25 8.17-5.64 10.38 3.39 2.21 5.64 6.04 5.64 10.38v16.45c0 4.62 3.76 8.38 8.38 8.38h5.75v4.02Z"/></svg></div>
+
+              <div className="px-manifesto__decos" aria-hidden="true">
+                <svg className="px-manifesto__deco" style={{ left: '48%', top: '68%', width: 'clamp(26px, 2.6vw, 50px)', '--d': '9s' }} viewBox="0 0 60 60"><use href="#pxShapeDiamond" /></svg>
+                <svg className="px-manifesto__deco" style={{ left: '66%', top: '20%', width: 'clamp(30px, 3vw, 58px)', '--d': '10.5s', '--dl': '-4s' }} viewBox="0 0 52 62"><use href="#pxShapeTimer" /></svg>
+                <svg className="px-manifesto__deco" style={{ left: '66%', top: '74%', width: 'clamp(34px, 3.4vw, 66px)', '--d': '11.5s', '--dl': '-7s' }} viewBox="0 0 200 200"><use href="#pxShapeRing" /></svg>
+              </div>
+                <h2 className="px-manifesto__title">
+                  <span className="px-manifesto__line">
+                    <span className="px-manifesto__line-inner">One</span>
+                  </span>
+                  <span className="px-manifesto__line">
+                    <span className="px-manifesto__line-inner">
+                      <em className="is-key">
+                        Campus
+                        <span className="px-manifesto__mark" aria-hidden="true" />
+                      </em>
+                    </span>
+                  </span>
+                </h2>
+                <p className="px-manifesto__copy">
+                  {placeLabel(edition?.venue, edition?.city) || 'NSSCE Campus, Palakkad'}
+                </p>
+              </div>
+              <div className="px-manifesto__art">
+                <div className="px-manifesto__art-inner is-wide" aria-hidden="true">
+                  <svg className="px-manifesto__shape is-dome" viewBox="0 0 496 248">
+                    <path d="M496 248C496 111.03 384.97 0 248 0S0 111.03 0 248Z" fill="url(#pxDomeG)" />
+                    <path
+                      className="px-manifesto__route"
+                      d="M92 206C152 206 150 108 244 92"
+                      fill="none"
+                      stroke="#08202a"
+                      strokeWidth="4"
+                      strokeLinecap="round"
+                      opacity="0.6"
+                    />
+                    <circle className="px-manifesto__orb" cx="92" cy="206" r="8" fill="#f8fafc" />
+                  </svg>
+                </div>
+                <div className="px-about-counter-item px-manifesto__stat">
+                  <b>
+                    <Odometer value="01" />
+                  </b>
+                  <span>Campus</span>
+                </div>
+              </div>
+            </article>
+
+            <article className="px-manifesto__beat is-pass" data-index="04">
+              <span className="px-manifesto__ghost" aria-hidden="true">04</span>
+              <div className="px-manifesto__copy-col">
+                <div className="px-manifesto__eyebrow"><svg className="px-manifesto__brace" viewBox="0 0 27 78" aria-hidden="true" focusable="false"><path fill="currentColor" d="M26.52 77.21h-5.75c-6.83 0-12.38-5.56-12.38-12.38V48.38C8.39 43.76 4.63 40 .01 40v-4c4.62 0 8.38-3.76 8.38-8.38V12.4C8.38 5.56 13.94 0 20.77 0h5.75v4h-5.75c-4.62 0-8.38 3.76-8.38 8.38V27.6c0 4.34-2.25 8.17-5.64 10.38 3.39 2.21 5.64 6.04 5.64 10.38v16.45c0 4.62 3.76 8.38 8.38 8.38h5.75v4.02Z"/></svg><span className="px-manifesto__eyebrow-label">04 / Pass</span><svg className="px-manifesto__brace is-close" viewBox="0 0 27 78" aria-hidden="true" focusable="false"><path fill="currentColor" d="M26.52 77.21h-5.75c-6.83 0-12.38-5.56-12.38-12.38V48.38C8.39 43.76 4.63 40 .01 40v-4c4.62 0 8.38-3.76 8.38-8.38V12.4C8.38 5.56 13.94 0 20.77 0h5.75v4h-5.75c-4.62 0-8.38 3.76-8.38 8.38V27.6c0 4.34-2.25 8.17-5.64 10.38 3.39 2.21 5.64 6.04 5.64 10.38v16.45c0 4.62 3.76 8.38 8.38 8.38h5.75v4.02Z"/></svg></div>
+
+              <div className="px-manifesto__decos" aria-hidden="true">
+                <svg className="px-manifesto__deco" style={{ left: '58%', top: '68%', width: 'clamp(28px, 2.8vw, 54px)', '--d': '9.2s' }} viewBox="0 0 60 60"><use href="#pxShapeDiamond" /></svg>
+                <svg className="px-manifesto__deco" style={{ left: '62%', top: '30%', width: 'clamp(32px, 3.2vw, 62px)', '--d': '10.8s', '--dl': '-3.5s' }} viewBox="0 0 200 200"><use href="#pxShapeRing" /></svg>
+                <svg className="px-manifesto__deco" style={{ left: '68%', top: '20%', width: 'clamp(24px, 2.4vw, 46px)', '--d': '8.8s', '--dl': '-5.5s' }} viewBox="0 0 52 62"><use href="#pxShapeTimer" /></svg>
+              </div>
+                <h2 className="px-manifesto__title">
+                  <span className="px-manifesto__line">
+                    <span className="px-manifesto__line-inner">Included</span>
+                  </span>
+                  <span className="px-manifesto__line">
+                    <span className="px-manifesto__line-inner">
+                      <em>With pass</em>
+                    </span>
+                  </span>
+                </h2>
+              </div>
+              <div className="px-manifesto__art">
+                <div className="px-manifesto__art-inner" aria-hidden="true">
+                  <svg className="px-manifesto__shape is-ring" viewBox="0 0 200 200">
+                    <use href="#pxShapeRing" />
+                  </svg>
+                </div>
+                <div className="px-about-counter-item px-manifesto__stat">
+                  <b>
+                    <Odometer value={String(policy?.includedEventCount ?? 3).padStart(2, '0')} />
+                  </b>
+                  <span>Included events</span>
+                </div>
+              </div>
+            </article>
+
+            <article className="px-manifesto__beat is-clock" data-index="05">
+              <span className="px-manifesto__ghost" aria-hidden="true">05</span>
+              <div className="px-manifesto__copy-col">
+                <div className="px-manifesto__eyebrow"><svg className="px-manifesto__brace" viewBox="0 0 27 78" aria-hidden="true" focusable="false"><path fill="currentColor" d="M26.52 77.21h-5.75c-6.83 0-12.38-5.56-12.38-12.38V48.38C8.39 43.76 4.63 40 .01 40v-4c4.62 0 8.38-3.76 8.38-8.38V12.4C8.38 5.56 13.94 0 20.77 0h5.75v4h-5.75c-4.62 0-8.38 3.76-8.38 8.38V27.6c0 4.34-2.25 8.17-5.64 10.38 3.39 2.21 5.64 6.04 5.64 10.38v16.45c0 4.62 3.76 8.38 8.38 8.38h5.75v4.02Z"/></svg><span className="px-manifesto__eyebrow-label">05 / Clock</span><svg className="px-manifesto__brace is-close" viewBox="0 0 27 78" aria-hidden="true" focusable="false"><path fill="currentColor" d="M26.52 77.21h-5.75c-6.83 0-12.38-5.56-12.38-12.38V48.38C8.39 43.76 4.63 40 .01 40v-4c4.62 0 8.38-3.76 8.38-8.38V12.4C8.38 5.56 13.94 0 20.77 0h5.75v4h-5.75c-4.62 0-8.38 3.76-8.38 8.38V27.6c0 4.34-2.25 8.17-5.64 10.38 3.39 2.21 5.64 6.04 5.64 10.38v16.45c0 4.62 3.76 8.38 8.38 8.38h5.75v4.02Z"/></svg></div>
+
+              <div className="px-manifesto__decos" aria-hidden="true">
+                <svg className="px-manifesto__deco" style={{ left: '52%', top: '66%', width: 'clamp(30px, 3vw, 58px)', '--d': '9.6s' }} viewBox="0 0 248 248"><use href="#pxShapeFlower" /></svg>
+                <svg className="px-manifesto__deco" style={{ left: '52%', top: '26%', width: 'clamp(26px, 2.6vw, 50px)', '--d': '8.4s', '--dl': '-2s' }} viewBox="0 0 60 60"><use href="#pxShapeDiamond" /></svg>
+                <svg className="px-manifesto__deco" style={{ left: '72%', top: '58%', width: 'clamp(32px, 3.2vw, 62px)', '--d': '11.2s', '--dl': '-6.5s' }} viewBox="0 0 200 200"><use href="#pxShapeRing" /></svg>
+              </div>
+                <h2 className="px-manifesto__title">
+                  <span className="px-manifesto__line">
+                    <span className="px-manifesto__line-inner">Doors</span>
+                  </span>
+                  <span className="px-manifesto__line">
+                    <span className="px-manifesto__line-inner">
+                      <em>Open in</em>
+                    </span>
+                  </span>
+                </h2>
+                <p className="px-manifesto__copy">
+                  {edition?.name || 'Parallax 2027'} · {placeLabel(edition?.host, edition?.city)}
+                </p>
+              </div>
+              <div className="px-manifesto__art">
+                <div className="px-manifesto__art-inner" aria-hidden="true">
+                  <svg className="px-manifesto__shape is-diamond" viewBox="0 0 60 60">
+                    <use href="#pxShapeDiamond" />
+                  </svg>
+                </div>
+                <div className="px-about-counter-item px-manifesto__stat">
+                  <b className="is-clock">{countdownLabel}</b>
+                  <span>{countdown?.live ? 'Convention status' : 'Until the doors open'}</span>
+                </div>
+              </div>
+            </article>
           </div>
 
-          <div
-            className="px-about-counter-row"
-            aria-label="Convention at a glance"
-            onPointerEnter={() => mascotSay('Two days, one campus, trust me, it goes by fast.')}
-          >
-            <div className="px-about-counter-item">
-              <CalendarDays className="px-about-counter-icon" size={18} strokeWidth={2.1} aria-hidden="true" />
-              <b>{dayCount}</b>
-              <span>Days on campus</span>
-            </div>
-            <div className="px-about-counter-item">
-              <Boxes className="px-about-counter-icon" size={18} strokeWidth={2.1} aria-hidden="true" />
-              <b>{catalogue.loading ? '...' : eventTotal ?? '...'}</b>
-              <span>Live events</span>
-            </div>
-            <div className="px-about-counter-item">
-              <Ticket className="px-about-counter-icon" size={18} strokeWidth={2.1} aria-hidden="true" />
-              <b>{policy?.includedEventCount ?? 3}</b>
-              <span>Included with pass</span>
-            </div>
-            <div className="px-about-counter-item">
-              <Clock3 className="px-about-counter-icon" size={18} strokeWidth={2.1} aria-hidden="true" />
-              <b className="is-clock">{countdownLabel}</b>
-              <span>{countdown?.live ? 'Convention status' : 'Doors open in'}</span>
-            </div>
+          <div className="px-manifesto__meter" aria-hidden="true">
+            <span className="px-manifesto__meter-total">05 beats</span>
+            <span className="px-manifesto__meter-line">
+              <i />
+            </span>
           </div>
         </div>
       </section>
@@ -1360,7 +2361,7 @@ export function About() {
 
             <div className="px-about-row-actions">
               <Link
-                className="px-about-pill-btn"
+                className="px-about-pill-btn" data-mo="magnet"
                 to="/pass"
                 data-mascot-target="about-pass"
                 data-mascot-label="Get your pass"
@@ -1454,8 +2455,11 @@ export function EventsPage() {
   const lastPage = Math.max(1, Math.ceil((meta.total || 0) / (meta.pageSize || 12)));
   const dayGroups = groupEventsByDay(events);
 
+  const eventsRef = useRef(null);
+  usePageMotion(eventsRef, 'events');
+
   return (
-    <div className="page-scene-page">
+    <div className="page-scene-page" ref={eventsRef}>
       <PageScene bg={ARENA_ART} mascot={EVENT_SCENE_ART} wide>
         <PageTitle
           kicker="Events"
@@ -1556,7 +2560,7 @@ export function EventsPage() {
                       {group.events.length} {group.events.length === 1 ? 'event' : 'events'}
                     </span>
                   </header>
-                  <div className="exc-grid" data-cols={activeCols}>
+                  <div className="exc-grid" data-cols={activeCols} data-mo="skew">
                     {group.events.map((event, index) => (
                       <EventCard key={event.id} event={event} index={index} />
                     ))}
@@ -1780,13 +2784,7 @@ export function EventDetail() {
               </div>
               <div>
                 <span>Fee basis</span>
-                <b>
-                  {event.teamFeeBasis === 'per_team'
-                    ? 'Once per team'
-                    : event.teamFeeBasis === 'per_participant'
-                      ? 'Per participant'
-                      : 'Set by the pass'}
-                </b>
+                <b>Per participant</b>
               </div>
               <div>
                 <span>Registration</span>
@@ -1802,7 +2800,7 @@ export function EventDetail() {
 
             <div className="px-about-row-actions">
               <Link
-                className="px-about-pill-btn"
+                className="px-about-pill-btn" data-mo="magnet"
                 to={`/portal/events/${event.slug}`}
                 data-mascot-target="event-plan"
                 data-mascot-label="Register in portal"
@@ -1893,7 +2891,7 @@ export function EventDetail() {
           ) : null}
 
               <div className="px-event-brief-cta">
-                <Link className="px-about-pill-btn" to={`/portal/events/${event.slug}`}>
+                <Link className="px-about-pill-btn" data-mo="magnet" to={`/portal/events/${event.slug}`}>
                   {event.registrationOpen ? 'Register for this event' : 'Open event in portal'}
                 </Link>
                 <Link className="px-about-inline-link" to="/events">
@@ -1937,6 +2935,8 @@ export function EventDetail() {
 
 export function PassPage() {
   const { policy, slug } = useSite();
+  const navigate = useNavigate();
+  const railRef = useRef(null);
   const tiers = useAsync(() => publicApi.registrationCategories(slug), [slug], {
     enabled: Boolean(slug),
   });
@@ -1946,10 +2946,58 @@ export function PassPage() {
   const includedCount = policy?.includedEventCount ?? 3;
   const valueCap = policy?.includedValueCapPaise != null ? money(policy.includedValueCapPaise) : null;
 
+  // Tiers arrive after mount, so the rail only exists once the count changes.
+  usePageMotion(railRef, `pass-${registrationTiers.length}`);
+
+  // Premium scroll reveal: each tier row settles in as one choreographed beat —
+  // artwork unmasks while the copy rises, all transform/opacity (GPU-safe).
+  useGSAP(
+    () => {
+      const root = railRef.current;
+      if (!root || prefersReducedMotion()) return;
+      const cards = gsap.utils.toArray('.pass-tier-card', root);
+      if (!cards.length) return;
+
+      cards.forEach((card, index) => {
+        const tl = gsap.timeline({
+          defaults: { ease: 'px-out' },
+          scrollTrigger: { trigger: card, start: 'top 88%', once: true },
+        });
+
+        tl.from(card, { y: 56, autoAlpha: 0, duration: 0.9 }, index * 0.08);
+        tl.from(
+          card.querySelector('.pass-tier-frame'),
+          { scale: 1.06, duration: 1.2 },
+          index * 0.08,
+        );
+      });
+
+      /* Scroll stack (gsap.com/scroll/ "slide-in panels" pattern): the rules
+         statements pile up sticky, and each card settles back as the next
+         one slides over it — scrub-linked, reversible both ways. */
+      const statements = gsap.utils.toArray('.px-pass-statements li', root);
+      statements.forEach((item, i) => {
+        const next = statements[i + 1];
+        if (!next) return;
+        // Depth without translucency: unlike gsap.com's fully-covered panels,
+        // our sticky stack leaves each card's top strip visible, so a faded
+        // card lets the next card's text show through it (text collision).
+        // Cards stay opaque; depth comes from scale + a shadow lift only.
+        gsap.to(item, {
+          scale: 0.96,
+          transformOrigin: 'center top',
+          ease: 'none',
+          scrollTrigger: { trigger: next, start: 'top 92%', end: 'top 38%', scrub: true },
+        });
+      });
+    },
+    { scope: railRef, dependencies: [registrationTiers.length] },
+  );
+
   const SAMPLE_PASS_IMG = `${import.meta.env.BASE_URL}images/sample-pass.png`;
 
   return (
-    <div className="page-scene-page">
+    <div className="page-scene-page" ref={railRef}>
       <PageScene bg={BACKGROUND_ART} mascot={MASCOT_ART}>
         <PageTitle
           kicker="Pass"
@@ -2003,7 +3051,7 @@ export function PassPage() {
 
             <div className="px-about-row-actions">
               <Link
-                className="px-about-pill-btn"
+                className="px-about-pill-btn" data-mo="magnet"
                 to="/portal/registration"
                 data-mascot-target="pass-get"
                 data-mascot-label="Get your pass"
@@ -2025,78 +3073,35 @@ export function PassPage() {
         </div>
       </section>
 
-      {/* Band 2: Clean architectural tier ledger (replaces 3 cheap dark boxes) */}
+      {/* Band 2: pinned category rail — one pass per scroll step */}
       {registrationTiers.length ? (
-        <section className="px-pass-tiers-band" id="registration">
-          <div className="px-about-container">
-            <div className="px-about-intro-head px-pass-intro-head">
-              <h2>PICK YOUR CONVENTION CATEGORY</h2>
-              <p>
-                Fees depend on your college and ISTE membership, verified live at the registration
-                desk.
-              </p>
+        <section className="px-pass-rail" id="registration" aria-label="Convention categories">
+          <div className="px-pass-rail__pin">
+            <div className="px-pass-rail__head">
+              <h2>Pick your convention category</h2>
+              <span className="px-pass-rail__count">{registrationTiers.length} categories</span>
             </div>
 
-            <div className="px-pass-tier-columns">
-              {registrationTiers.map((tier) => {
-                const isFeatured = tier.code === 'iste_member';
-                return (
-                  <article
-                    className={`px-pass-tier-col${isFeatured ? ' is-featured' : ''}`}
-                    key={tier.id}
-                    onPointerEnter={() =>
-                      mascotSay(
-                        tier.code === 'iste_member'
-                          ? 'Make sure you have your ISTE membership btw!'
-                          : tier.code === 'polytechnic'
-                            ? "Polytechnic student? Didn't expect that one!"
-                            : 'Get it now, full two-day pass, no membership needed!',
-                      )
-                    }
-                  >
-                    <div className="px-pass-tier-col-top">
-                      <span className={`px-pass-tier-pill${isFeatured ? ' is-gold' : ''}`}>
-                        {isFeatured
-                          ? 'ISTE verified'
-                          : tier.code === 'polytechnic'
-                            ? 'Polytechnic'
-                            : 'College ID'}
-                      </span>
-                      <h3>{tier.name}</h3>
-                    </div>
-
-                    <div className="px-pass-tier-col-price">
-                      <strong>{money(tier.feePaise)}</strong>
-                      <span>/ pass</span>
-                    </div>
-
-                    <p className="px-pass-tier-col-desc">{tier.description}</p>
-
-                    <ul className="px-pass-tier-doc-list">
-                      {(tier.requiredDocuments || []).map((doc) => (
-                        <li key={doc.type}>
-                          <Check size={14} strokeWidth={2.2} aria-hidden="true" />
-                          <span>
-                            {doc.label}
-                            {!doc.required ? ' (Optional)' : ''}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-
-                    <Link
-                      className={`px-pass-tier-col-cta${isFeatured ? ' is-featured' : ''}`}
-                      to="/portal/registration"
-                      data-mascot-target={`pass-tier-${tier.code}`}
-                      data-mascot-label={tier.name}
-                      data-mascot-hover={`Going with ${tier.name}? Nice.`}
-                    >
-                      <span>Select Category</span>
-                      <ArrowRight size={14} strokeWidth={2.2} />
-                    </Link>
-                  </article>
-                );
-              })}
+            <div className="pass-tier-grid" data-mo="skew">
+              {registrationTiers.map((tier) => (
+                <div
+                  key={tier.id}
+                  onPointerEnter={() =>
+                    mascotSay(
+                      tier.code === 'iste_member'
+                        ? 'Make sure you have your ISTE membership btw!'
+                        : tier.code === 'polytechnic'
+                          ? "Polytechnic student? Didn't expect that one!"
+                          : 'Get it now, full two-day pass, no membership needed!',
+                    )
+                  }
+                >
+                  <PassTierCard
+                    category={tier}
+                    onSelect={() => navigate('/portal/registration')}
+                  />
+                </div>
+              ))}
             </div>
           </div>
         </section>
@@ -2179,16 +3184,16 @@ export function PassPage() {
         </ol>
 
         <div className="px-pass-rules-foot">
-          <Button
+          <Link
             to="/portal/registration"
-            variant="primary"
-            icon={ArrowRight}
+            className="login-machined-btn is-gold"
             data-mascot-target="pass-start"
             data-mascot-label="Start registration"
             data-mascot-hover="Start registration, let us make it official."
           >
-            Start registration
-          </Button>
+            <span>Start registration</span>
+            <ArrowRight size={14} strokeWidth={2} />
+          </Link>
           <Link
             className="px-about-inline-link"
             to="/faq"
@@ -2223,8 +3228,11 @@ export function SchedulePage() {
 
   const totalSessions = days.reduce((sum, d) => sum + (d.items?.length || 0), 0);
 
+  const scheduleRef = useRef(null);
+  usePageMotion(scheduleRef, `schedule-${totalSessions}`);
+
   return (
-    <div className="page-scene-page">
+    <div className="page-scene-page" ref={scheduleRef}>
       <PageScene bg={BACKGROUND_ART} mascot={MASCOT_ART}>
         <PageTitle
           kicker="Schedule"
@@ -2265,6 +3273,35 @@ export function SchedulePage() {
 
 export function VenuePage() {
   const { edition } = useSite();
+  const venueRef = useRef(null);
+  usePageMotion(venueRef, 'venue');
+
+  useGSAP(
+    () => {
+      const root = venueRef.current;
+      if (!root || prefersReducedMotion()) return;
+      const routePath = root.querySelector('.px-venue-route-draw');
+      const shuttle = root.querySelector('.px-venue-route-orb');
+      if (!routePath || !shuttle) return;
+      gsap.to(shuttle, {
+        motionPath: {
+          path: routePath,
+          align: routePath,
+          alignOrigin: [0.5, 0.5],
+          autoRotate: true,
+        },
+        ease: 'none',
+        scrollTrigger: {
+          trigger: '.px-venue-route',
+          start: 'top 78%',
+          end: 'bottom 45%',
+          scrub: 1,
+        },
+      });
+    },
+    { scope: venueRef },
+  );
+
   if (!edition) return <Loading label="Loading venue details" rows={2} />;
 
   const randomKm = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
@@ -2276,7 +3313,7 @@ export function VenuePage() {
   const mapsUrl = 'https://maps.google.com/?q=NSS+College+of+Engineering+Palakkad';
 
   return (
-    <div className="page-scene-page">
+    <div className="page-scene-page" ref={venueRef}>
       <PageScene bg={BACKGROUND_ART} mascot={MASCOT_ART}>
         <PageTitle
           kicker="Venue"
@@ -2341,7 +3378,7 @@ export function VenuePage() {
 
             <div className="px-about-row-actions">
               <a
-                className="px-about-pill-btn"
+                className="px-about-pill-btn" data-mo="magnet"
                 href={mapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -2362,6 +3399,73 @@ export function VenuePage() {
               </Link>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Band: the arrival route, drawn on scroll */}
+      <section className="px-venue-route" aria-label="Route to campus">
+        <div className="px-about-container">
+          <div className="px-venue-route-head">
+            <span className="px-about-acid-tag">THE ROUTE IN</span>
+            <h2>Station to campus in fifteen minutes.</h2>
+            <p>Train to Palakkad Junction, bus to the town stand, short ride up Malampuzha Road.</p>
+          </div>
+
+          <svg
+            className="px-venue-route-map" data-mo="draw"
+            viewBox="0 0 1000 240"
+            fill="none"
+            aria-hidden="true"
+            preserveAspectRatio="none"
+          >
+            <path
+              className="px-venue-route-line"
+              d="M40 190C170 190 168 90 300 90S470 196 610 140 760 60 960 60"
+              stroke="rgba(226,232,240,0.18)"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+            <path
+              className="px-venue-route-draw"
+              d="M40 190C170 190 168 90 300 90S470 196 610 140 760 60 960 60"
+              stroke="#f59e0b"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            />
+            <g className="px-venue-route-orb">
+              <path d="M-22 0 C-14 -5, -8 -3, -6 0 C-8 3, -14 5, -22 0 Z" fill="#fde68a" />
+              <path d="M-7 -5 L-12 -11 L-1 -5 Z" fill="#3aa4ff" />
+              <path d="M-7 5 L-12 11 L-1 5 Z" fill="#3aa4ff" />
+              <path d="M-6 -5 C4 -6, 12 -3, 18 0 C12 3, 4 6, -6 5 Z" fill="#f8fafc" />
+              <circle cx="5" cy="0" r="2.2" fill="#0f172a" stroke="#3df2b6" strokeWidth="1" />
+            </g>
+            <circle cx="300" cy="90" r="4.5" fill="#f8fafc" opacity="0.55" />
+            <circle cx="610" cy="140" r="4.5" fill="#f8fafc" opacity="0.55" />
+            <circle cx="960" cy="60" r="7" fill="#f8fafc" />
+          </svg>
+
+          <ol className="px-venue-route-steps">
+            <li>
+              <b>PGT</b>
+              <span>Palakkad Junction</span>
+              <em>4–7 km</em>
+            </li>
+            <li>
+              <b>KSRTC</b>
+              <span>Town bus stand</span>
+              <em>9–12 km</em>
+            </li>
+            <li>
+              <b>CJB</b>
+              <span>Coimbatore airport</span>
+              <em>~55 km</em>
+            </li>
+            <li className="is-end">
+              <b>NSSCE</b>
+              <span>Akathethara campus</span>
+              <em>You are here</em>
+            </li>
+          </ol>
         </div>
       </section>
 
@@ -2439,7 +3543,7 @@ export function VenuePage() {
 
           <div className="px-venue-transit-grid">
             <article
-              className="px-venue-transit-card"
+              className="px-venue-transit-card" data-mo="tilt"
               onPointerEnter={() =>
                 mascotSay(`Palakkad Junction (PGT)? About ${randomKm(4, 7)} km from here.`)
               }
@@ -2463,7 +3567,7 @@ export function VenuePage() {
             </article>
 
             <article
-              className="px-venue-transit-card"
+              className="px-venue-transit-card" data-mo="tilt"
               onPointerEnter={() =>
                 mascotSay(`KSRTC Bus Stand? Roughly ${randomKm(9, 12)} km, give or take.`)
               }
@@ -2486,7 +3590,7 @@ export function VenuePage() {
             </article>
 
             <article
-              className="px-venue-transit-card"
+              className="px-venue-transit-card" data-mo="tilt"
               onPointerEnter={() =>
                 mascotSay(
                   `Coimbatore Airport (CJB)? That's a solid ${randomKm(60, 70)} km haul.`,
@@ -2520,6 +3624,8 @@ export function VenuePage() {
 
 export function FAQPage() {
   const { policy, edition, slug } = useSite();
+  const faqRef = useRef(null);
+  usePageMotion(faqRef, 'faq');
   const [activeGroup, setActiveGroup] = useState('all');
   const [query, setQuery] = useState('');
   const mode = policy?.includedSelectionMode === 'exact' ? 'Exactly' : 'Up to';
@@ -2537,7 +3643,7 @@ export function FAQPage() {
     ? `Yes. Every participant needs their own pass, from ${money(cheapestTier.feePaise)} (${registrationTiers
         .map((tier) => `${tier.name} ${money(tier.feePaise)}`)
         .join(' / ')}). Event add-on fees never replace it.`
-    : `Yes. Every participant needs their own ${money(policy?.passPricePaise)} pass. Event add-on fees never replace it.`;
+    : 'Yes. Every participant needs their own pass, priced by their registration category. Event add-on fees never replace it.';
 
   const rows = [
     {
@@ -2616,8 +3722,23 @@ export function FAQPage() {
     return groupOk && queryOk;
   });
 
+  useGSAP(
+    () => {
+      const root = faqRef.current;
+      if (!root || prefersReducedMotion()) return;
+      const items = gsap.utils.toArray('.px-faq2-item', root);
+      if (!items.length) return;
+      gsap.fromTo(
+        items,
+        { y: 16, autoAlpha: 0 },
+        { y: 0, autoAlpha: 1, duration: 0.45, stagger: 0.04, ease: 'px-out', overwrite: 'auto' },
+      );
+    },
+    { scope: faqRef, dependencies: [activeGroup, needle] },
+  );
+
   return (
-    <div className="page-scene-page">
+    <div className="page-scene-page" ref={faqRef}>
       <PageScene bg={BACKGROUND_ART} mascot={MASCOT_ART}>
         <PageTitle
           kicker="FAQ"
@@ -2633,119 +3754,152 @@ export function FAQPage() {
       </PageScene>
 
       <section
-        className="px-faq-band"
+        className="px-faq-band px-faq2"
         aria-label="Frequently asked questions"
         onPointerEnter={() => mascotSay('Plan it yourself, everything you need is right here.')}
       >
-        <div className="px-about-container px-faq-grid">
-          <aside className="px-faq-aside">
-            <span className="px-about-acid-tag">BEFORE YOU ASK</span>
-            <h2>
-              Clear answers.
-              <br />
-              No fine print.
-            </h2>
-            <p>
-              Passes, event choices, verification, and refunds. Every operational rule for Parallax
-              2027 in one place.
-            </p>
-
-            <div className="px-about-visual-facts">
-              <div>
-                <span>Starting Pass</span>
-                <b>
-                  {cheapestTier
-                    ? `From ${money(cheapestTier.feePaise)}`
-                    : money(policy?.passPricePaise)}
-                </b>
-              </div>
-              <div>
-                <span>Included Events</span>
-                <b>{policy?.includedEventCount ?? 3}</b>
-              </div>
-              <div>
-                <span>Campus Lunch</span>
-                <b>{(policy?.lunchIncludedDays || []).length || 2} Days</b>
-              </div>
-              <div>
-                <span>Selection Lock</span>
-                <b>{date(policy?.selectionChangeDeadline) || 'Convention Eve'}</b>
-              </div>
+        <div className="px-about-container">
+          <div className="px-faq2-head">
+            <div className="px-faq2-head-copy">
+              <span className="px-about-acid-tag">BEFORE YOU ASK</span>
+              <h2>
+                Clear answers.
+                <br />
+                <em>No fine print.</em>
+              </h2>
             </div>
 
-            <div className="px-about-row-actions">
-              <Link
-                className="px-about-pill-btn"
-                to="/pass"
-                data-mascot-target="faq-pass"
-                data-mascot-label="See pass options"
-                data-mascot-hover="See the pass options, no fine print, promise."
-              >
-                See pass options
-              </Link>
-              <Link
-                className="px-about-inline-link"
-                to="/contact"
-                data-mascot-target="faq-contact"
-                data-mascot-label="Talk to the desk"
-                data-mascot-hover="Talk to the desk, real humans, I swear."
-              >
-                Talk to the desk <ArrowRight size={14} strokeWidth={2} />
-              </Link>
+            <div className="px-faq2-meta">
+              <span>
+                <small>Questions</small>
+                <b>{rows.length}</b>
+              </span>
+              <span>
+                <small>Topics</small>
+                <b>{groups.length - 1}</b>
+              </span>
+              <span>
+                <small>Starting pass</small>
+                <b>{cheapestTier ? money(cheapestTier.feePaise) : 'See tiers'}</b>
+              </span>
+              <span>
+                <small>Answers in</small>
+                <b>One place</b>
+              </span>
             </div>
-          </aside>
+          </div>
 
-          <div className="px-faq-main">
-            <div className="px-faq-controls">
-              <div className="contact-topic-chips" role="tablist" aria-label="FAQ topics">
-                {groups.map((g) => (
-                  <button
-                    key={g.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={activeGroup === g.id}
-                    className={`px-contact-chip${activeGroup === g.id ? ' is-active' : ''}`}
-                    onClick={() => setActiveGroup(g.id)}
-                    onPointerEnter={() => mascotSay(`Browsing ${g.label}? Solid place to start.`)}
-                  >
-                    {g.label}
-                  </button>
-                ))}
+          <div className="px-faq2-controls">
+            <div className="contact-topic-chips" role="tablist" aria-label="FAQ topics">
+              {groups.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeGroup === g.id}
+                  className={`px-contact-chip${activeGroup === g.id ? ' is-active' : ''}`}
+                  onClick={() => setActiveGroup(g.id)}
+                  onPointerEnter={() => mascotSay(`Browsing ${g.label}? Solid place to start.`)}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
+
+            <input
+              type="search"
+              className="px-contact-input px-faq-search"
+              placeholder="Filter questions (lunch, refund, team, ID)..."
+              aria-label="Filter FAQ questions"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onFocus={() => mascotSay('Type a keyword, I will help you dig.')}
+            />
+          </div>
+
+          <div className="px-faq2-list">
+            {visibleRows.length ? (
+              visibleRows.map((item, idx) => (
+                <details
+                  className="px-faq2-item"
+                  key={item.q}
+                  name="px-faq"
+                  onClick={(event) => {
+                    // Take over the native toggle so open AND close are both
+                    // animated: the answer grows/collapses via its real height
+                    // while the chevron turns. preventDefault stops the
+                    // browser's instant snap.
+                    event.preventDefault();
+                    const row = event.currentTarget;
+                    const chevron = row.querySelector('.px-faq2-chev');
+                    const answer = row.querySelector('.px-faq2-answer');
+                    if (!chevron || !answer) return;
+
+                    gsap.to(chevron, {
+                      rotate: row.open ? 0 : 135,
+                      duration: 0.5,
+                      ease: 'power3.out',
+                      transformOrigin: '50% 50%',
+                      overwrite: 'auto',
+                    });
+
+                    if (row.open) {
+                      gsap.set(answer, { overflow: 'hidden' });
+                      gsap.to(answer, {
+                        height: 0,
+                        paddingBottom: 0,
+                        opacity: 0,
+                        duration: 0.35,
+                        ease: 'power2.in',
+                        overwrite: 'auto',
+                        onComplete: () => {
+                          row.open = false;
+                          gsap.set(answer, { clearProps: 'all' });
+                        },
+                      });
+                    } else {
+                      row.open = true;
+                      gsap.set(answer, { overflow: 'hidden' });
+                      gsap.from(answer, {
+                        height: 0,
+                        paddingBottom: 0,
+                        opacity: 0,
+                        duration: 0.45,
+                        ease: 'power3.out',
+                        clearProps: 'all',
+                      });
+                    }
+                  }}
+                >
+                  <summary className="px-faq2-summary">
+                    <span className="px-faq2-num" aria-hidden="true">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <span className="px-faq2-q">{item.q}</span>
+                    <span className="px-faq2-tag">
+                      {groups.find((g) => g.id === item.group)?.label || 'General'}
+                    </span>
+                    <svg className="px-faq2-chev" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        d="M5 9.5 12 16.5 19 9.5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </summary>
+                  <div className="px-faq2-answer">
+                    <p>{item.a}</p>
+                  </div>
+                </details>
+              ))
+            ) : (
+              <div className="px-faq-empty">
+                <p>No matching questions found for "{query}".</p>
               </div>
-
-              <input
-                type="search"
-                className="px-contact-input px-faq-search"
-                placeholder="Filter questions (e.g. lunch, refund, team, ID)..."
-                aria-label="Filter FAQ questions"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onFocus={() => mascotSay('Type a keyword, I will help you dig.')}
-              />
-            </div>
-
-            <div className="px-faq-list">
-              {visibleRows.length ? (
-                visibleRows.map((item, idx) => (
-                  <details className="px-faq-item" key={item.q}>
-                    <summary className="px-faq-summary">
-                      <span className="px-faq-num">{String(idx + 1).padStart(2, '0')}</span>
-                      <span className="px-faq-question">{item.q}</span>
-                      <span className="px-faq-chevron" aria-hidden="true">
-                        <ChevronDown size={18} strokeWidth={2} />
-                      </span>
-                    </summary>
-                    <div className="px-faq-answer">
-                      <p>{item.a}</p>
-                    </div>
-                  </details>
-                ))
-              ) : (
-                <div className="px-faq-empty">
-                  <p>No matching questions found for "{query}".</p>
-                </div>
-              )}
-            </div>
+            )}
           </div>
         </div>
       </section>
@@ -3000,8 +4154,12 @@ function TeamMemberCard({ member }) {
 }
 
 export function TeamPage() {
+  const teamRef = useRef(null);
+  const teamMarquee = [...new Set(TEAM_GROUPS.flatMap((g) => g.members.map((m) => m.name)))];
+  usePageMotion(teamRef, 'team');
+
   return (
-    <div className="page-scene-page">
+    <div className="page-scene-page" ref={teamRef}>
       <PageScene bg={BACKGROUND_ART} mascot={MASCOT_ART}>
         <PageTitle
           kicker="Team"
@@ -3016,6 +4174,17 @@ export function TeamPage() {
         />
       </PageScene>
 
+      <div className="px-team-marquee" aria-hidden="true">
+        <div className="px-team-marquee__inner">
+          {[...teamMarquee, ...teamMarquee].map((name, i) => (
+            <span className="px-team-marquee__item" key={`${name}-${i}`}>
+              {name}
+              <i>✳</i>
+            </span>
+          ))}
+        </div>
+      </div>
+
       <section
         className="px-team-band"
         aria-label="Convention organising team"
@@ -3028,18 +4197,20 @@ export function TeamPage() {
               key={group.title}
               onPointerEnter={() => mascotSay(`${group.title}, the people who make it happen.`)}
             >
-              <div className="px-team-group-head">
-                <div>
-                  <span className="px-about-acid-tag">
-                    {String(idx + 1).padStart(2, '0')} / {group.title.toUpperCase()}
-                  </span>
+              <div className="px-team-group-head" data-mo="stagger">
+                <span className="px-team-group-no" aria-hidden="true">
+                  {String(idx + 1).padStart(2, '0')}
+                </span>
+                <div className="px-team-group-copy">
+                  <span className="px-about-acid-tag">{group.title.toUpperCase()}</span>
                   <h2>{group.title}</h2>
                   <p>{group.description}</p>
                 </div>
-                <span className="px-team-count">{group.members.length} MEMBERS</span>
+                <span className="px-team-count">{group.members.length} members</span>
               </div>
 
-              <div className={`team-grid${group.title === 'Web-Dev Team' ? ' is-webdev' : ''}`}>
+              <div className={`team-grid${group.title === 'Web-Dev Team' ? ' is-webdev' : ''}`}
+                data-mo="shutter">
                 {group.members.map((member) => (
                   <TeamMemberCard key={member.name} member={member} />
                 ))}
@@ -3054,6 +4225,8 @@ export function TeamPage() {
 
 export function ContactPage() {
   const { edition } = useSite();
+  const contactRef = useRef(null);
+  usePageMotion(contactRef, 'contact');
   const email = edition?.contactEmail || 'iste@nssce.ac.in';
   const rawHelpdeskPhone = (edition?.helpdeskPhone || edition?.contactPhone || '').trim();
   const hasHelpdeskPhone = Boolean(rawHelpdeskPhone) && !/00000/.test(rawHelpdeskPhone);
@@ -3064,6 +4237,78 @@ export function ContactPage() {
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  // The topology below the form doubles as the submission progress: the
+  // packet routes the inquiry across the nodes while the request is in flight.
+  const [routeState, setRouteState] = useState('idle');
+
+  /* --- Form micro-choreography (all GSAP, transform/opacity/color only) --- */
+
+  // Category switch: the picked chip pops, the form fields settle in fresh.
+  const selectTopic = (id, event) => {
+    setTopic(id);
+    const chip = event.currentTarget;
+    gsap.fromTo(
+      chip,
+      { scale: 0.9 },
+      { scale: 1, duration: 0.5, ease: 'back.out(2.2)', overwrite: 'auto' },
+    );
+    const form = chip.closest('form');
+    const groups = form
+      ? form.querySelectorAll('.contact-form-group, .px-contact-form-footer')
+      : null;
+    if (groups && groups.length) {
+      gsap.fromTo(
+        groups,
+        { y: 14, autoAlpha: 0.35 },
+        {
+          y: 0,
+          autoAlpha: 1,
+          duration: 0.45,
+          ease: 'power3.out',
+          stagger: 0.05,
+          overwrite: 'auto',
+          clearProps: 'all',
+        },
+      );
+    }
+  };
+
+  // Focus: label nudges forward, the field border warms up; blur cools it down.
+  const fieldFocus = (event) => {
+    const label = event.currentTarget
+      .closest('.contact-form-group')
+      ?.querySelector('.px-contact-field-label');
+    if (label) {
+      gsap.fromTo(
+        label,
+        { x: -6, opacity: 0.7 },
+        { x: 0, opacity: 1, duration: 0.35, ease: 'power2.out', overwrite: 'auto' },
+      );
+    }
+    gsap.fromTo(
+      event.currentTarget,
+      { borderColor: 'rgba(245, 158, 11, 0)' },
+      { borderColor: 'rgba(245, 158, 11, 0.55)', duration: 0.35, ease: 'power2.out', overwrite: 'auto' },
+    );
+  };
+
+  const fieldBlur = (event) => {
+    gsap.to(event.currentTarget, {
+      borderColor: 'rgba(226, 232, 240, 0.16)',
+      duration: 0.4,
+      ease: 'power2.out',
+      overwrite: 'auto',
+    });
+  };
+
+  // Submit press: elastic press-in and release.
+  const submitPress = (event) => {
+    gsap.fromTo(
+      event.currentTarget,
+      { scale: 0.94 },
+      { scale: 1, duration: 0.55, ease: 'elastic.out(1, 0.5)', overwrite: 'auto' },
+    );
+  };
 
   const topics = [
     { id: 'pass', label: 'Pass & Pricing' },
@@ -3077,6 +4322,10 @@ export function ContactPage() {
     e.preventDefault();
     setBusy(true);
     setFeedback(null);
+    setRouteState('routing');
+    document
+      .getElementById('nf-route-stage')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     const topicLabel = topics.find((t) => t.id === topic)?.label || 'General Inquiries';
 
     try {
@@ -3092,6 +4341,7 @@ export function ContactPage() {
       });
       setMessage('');
       setSent(true);
+      setRouteState('done');
       mascotSay('Whoa, message sent! Now all you have to do is wait.', 6000, 'wave');
     } catch (err) {
       // Fallback: mailto if network fails
@@ -3105,13 +4355,30 @@ export function ContactPage() {
         text: `Inquiry opened in your email client as fallback to ${email}.`,
       });
       setSent(true);
+      setRouteState('done');
     } finally {
       setBusy(false);
     }
   };
 
+  // Success notice pops in when the submission resolves.
+  useEffect(() => {
+    if (!feedback || !contactRef.current) return undefined;
+    const notice = contactRef.current.querySelector('.px-contact-sent-notice');
+    if (notice) {
+      gsap.from(notice, {
+        y: 12,
+        autoAlpha: 0,
+        duration: 0.5,
+        ease: 'back.out(1.6)',
+        clearProps: 'all',
+      });
+    }
+    return undefined;
+  }, [feedback]);
+
   return (
-    <div className="page-scene-page">
+    <div className="page-scene-page" ref={contactRef}>
       <PageScene bg={BACKGROUND_ART} mascot={CONTACT_MASCOT_ART}>
         <PageTitle
           kicker="Contact"
@@ -3133,7 +4400,7 @@ export function ContactPage() {
         onPointerEnter={() => mascotSay('Three ways to reach us, pick your favourite.')}
       >
         <div className="px-about-container">
-          <div className="px-contact-channel-cols">
+          <div className="px-contact-channel-cols" data-mo="stagger">
             <article className="px-contact-channel-col is-featured">
               <div className="px-contact-channel-top">
                 <span className="px-about-acid-tag">01 / DIRECT EMAIL</span>
@@ -3285,7 +4552,7 @@ export function ContactPage() {
                       key={t.id}
                       type="button"
                       className={`px-contact-chip${topic === t.id ? ' is-active' : ''}`}
-                      onClick={() => setTopic(t.id)}
+                      onClick={(event) => selectTopic(t.id, event)}
                       onPointerEnter={() => mascotSay(`${t.label}? On it.`)}
                     >
                       {t.label}
@@ -3306,7 +4573,9 @@ export function ContactPage() {
                     placeholder="e.g. Warner Stark"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    onBlur={() => {
+                    onFocus={fieldFocus}
+                    onBlur={(event) => {
+                      fieldBlur(event);
                       if (name.trim()) mascotSay(`Ohh, your name's ${name.trim()}? Wow.`, 5200, 'wave');
                     }}
                     required
@@ -3327,7 +4596,9 @@ export function ContactPage() {
                     placeholder="e.g. warner@college.ac.in or +91 98765 43210"
                     value={senderEmail}
                     onChange={(e) => setSenderEmail(e.target.value)}
-                    onBlur={() => {
+                    onFocus={fieldFocus}
+                    onBlur={(event) => {
+                      fieldBlur(event);
                       if (senderEmail.trim()) mascotSay("Got your contact details, we'll reach out!");
                     }}
                     required
@@ -3346,6 +4617,8 @@ export function ContactPage() {
                   placeholder="Describe your question, event name, or registration token..."
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
+                  onFocus={fieldFocus}
+                  onBlur={fieldBlur}
                   required
                   data-mascot-target="contact-message"
                   data-mascot-label="your message"
@@ -3356,8 +4629,9 @@ export function ContactPage() {
               <div className="px-contact-form-footer">
                 <button
                   type="submit"
-                  className="px-about-pill-btn"
+                  className="px-about-pill-btn" data-mo="magnet"
                   disabled={busy}
+                  onClick={submitPress}
                   data-mascot-target="contact-submit"
                   data-mascot-label="send message"
                   data-mascot-hover="Send it and I will do my little wave."
@@ -3365,12 +4639,12 @@ export function ContactPage() {
                   {busy ? (
                     <>
                       <RefreshCw size={15} className="is-spinning" />
-                      <span>Transmitting...</span>
+                      <span>Routing your inquiry…</span>
                     </>
                   ) : (
                     <>
                       <span>Send message</span>
-                      <Send size={15} strokeWidth={2} />
+                      <GsapArrowIcon size={15} />
                     </>
                   )}
                 </button>
@@ -3387,7 +4661,13 @@ export function ContactPage() {
         </div>
       </section>
 
-      {/* Band 3: Hairline FAQ handoff */}
+      {/* Band 3: The desk network — doubles as the submission progress:
+          submitting the form routes the packet across these nodes. */}
+      <div id="nf-route-stage">
+        <NorthflankTopology mode="contact" externalTopic={topic} routeState={routeState} />
+      </div>
+
+      {/* Band 4: Hairline FAQ handoff */}
       <section className="px-contact-faq-band" aria-label="Frequently asked questions">
         <div className="px-about-container">
           <div className="px-contact-faq-strip">

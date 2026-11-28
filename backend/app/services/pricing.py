@@ -48,7 +48,6 @@ LIVE_SEAT_STATUSES = ("confirmed", "reserved", "pending")
 INCLUDED = "included"
 FREE = "free"
 ADDON = "addon"
-TEAM_PER_TEAM = "team_per_team"
 TEAM_PER_PARTICIPANT = "team_per_participant"
 
 
@@ -113,8 +112,8 @@ def allowance_pack(
 
 
 def team_basis(event: Event, policy: EditionPolicy) -> str:
-    basis = event.team_fee_basis or getattr(policy, "team_fee_basis_default", None)
-    return basis if basis in (TEAM_PER_TEAM, TEAM_PER_PARTICIPANT) else TEAM_PER_PARTICIPANT
+    # per_team (leader-pays) has been removed: every member pays their own seat.
+    return TEAM_PER_PARTICIPANT
 
 
 def _kind_for(event: Event, price: int, covered: bool) -> tuple[str, str, int]:
@@ -389,8 +388,12 @@ async def quotes_match_prices(db: AsyncSession, quote: EventQuote) -> None:
 
 async def consume_quote(
     db: AsyncSession, *, user_id: uuid.UUID, quote: EventQuote
-) -> tuple[list[Registration], PaymentOrder | None]:
-    """Turn a quote into seats and, if anything is due, one order."""
+) -> tuple[list[Registration], PaymentOrder | None, bool]:
+    """Turn a quote into seats and, if anything is due, one order.
+
+    The third value says whether this call did the work (``applied``) or simply
+    replayed an already-consumed basket - the two looked identical to a client.
+    """
     if quote.user_id != user_id:
         raise NotFound("Quote not found.")
     if quote.status == "consumed":
@@ -402,7 +405,7 @@ async def consume_quote(
                 )
             ).scalars()
         )
-        return regs, order
+        return regs, order, False
     if quote.status != "open":
         raise Conflict("This basket is no longer valid. Rebuild it.", code="QUOTE_EXPIRED")
     if aware(quote.expires_at) <= datetime.now(UTC):
@@ -411,6 +414,41 @@ async def consume_quote(
 
     await quotes_match_prices(db, quote)
 
+    # Re-establish the preconditions build_quote verified under lock in its own
+    # transaction: that lock died when the quote was stored, and the checkout
+    # can happen up to QUOTE_TTL_MINUTES later. Without this, two overlapping
+    # quotes both check out past the last seat, and a basket survives an event
+    # being closed or cancelled after it was built.
+    line_event_ids = [
+        uuid.UUID(str(line["eventId"]))
+        for line in quote.lines or []
+        if line.get("action") == "create"
+    ]
+    locked_events = (
+        list(
+            (
+                await db.execute(
+                    select(Event).where(Event.id.in_(line_event_ids)).with_for_update()
+                )
+            ).scalars()
+        )
+        if line_event_ids
+        else []
+    )
+    events_by_id = {event.id: event for event in locked_events}
+    from app.services.registrations import _assert_capacity
+
+    for line in quote.lines or []:
+        if line.get("action") != "create":
+            continue
+        line_event = events_by_id.get(uuid.UUID(str(line["eventId"])))
+        if line_event is None or not event_open(line_event):
+            raise Conflict(
+                "An event in this basket is no longer available. Rebuild it.",
+                code="QUOTE_STALE",
+            )
+        await _assert_capacity(db, line_event)
+
     now = datetime.now(UTC)
     hold = timedelta(minutes=QUOTE_TTL_MINUTES)
     regs: list[Registration] = []
@@ -418,6 +456,11 @@ async def consume_quote(
         if line.get("action") != "create":
             continue
         due = int(line.get("duePaise", 0))
+        line_event = events_by_id[uuid.UUID(str(line["eventId"]))]
+        # A seat on an approval-required event waits for the desk even when it
+        # is free: confirming it here is what hid those seats from the review
+        # queue (the desk never saw a booking it was supposed to approve).
+        needs_approval = bool(line_event and line_event.requires_approval)
         seat = Registration(
             edition_id=quote.edition_id,
             user_id=user_id,
@@ -426,7 +469,9 @@ async def consume_quote(
             price_basis=str(line.get("basis") or ADDON),
             quote_id=quote.id,
             fee_paise=due,
-            status="reserved" if due > 0 else "confirmed",
+            status=(
+                "reserved" if due > 0 else ("pending" if needs_approval else "confirmed")
+            ),
             reservation_expires_at=now + hold if due > 0 else None,
             registration_number=(
                 f"{'INC' if line.get('kind') == INCLUDED else 'REG'}-"
@@ -477,7 +522,7 @@ async def consume_quote(
     await db.flush()
     cache_delete_pattern("public:*")
     cache_delete_pattern("admin:dashboard:*")
-    return regs, order
+    return regs, order, True
 
 
 # --------------------------------------------------------------------------- #
@@ -580,6 +625,8 @@ async def create_seat_now(
         return existing.get(event.id), None
 
     due = int(line.get("duePaise", 0))
+    # Free but gated: the seat stays pending until the desk approves it.
+    needs_approval = bool(event.requires_approval)
     seat = Registration(
         edition_id=edition.id,
         user_id=user_id,
@@ -587,7 +634,7 @@ async def create_seat_now(
         kind=str(line.get("kind") or ADDON),
         price_basis=str(line.get("basis") or ADDON),
         fee_paise=due,
-        status="reserved" if due > 0 else "confirmed",
+        status="reserved" if due > 0 else ("pending" if needs_approval else "confirmed"),
         reservation_expires_at=(
             datetime.now(UTC) + timedelta(minutes=QUOTE_TTL_MINUTES) if due > 0 else None
         ),
@@ -673,25 +720,39 @@ async def basket_remove(
 
 
 # --------------------------------------------------------------------------- #
-# Removing a seat (direct refund)
+# Removing a seat (refund is a desk decision)
 # --------------------------------------------------------------------------- #
-async def _refund_seat(
+async def _request_seat_refund(
     db: AsyncSession,
     *,
     reg: Registration,
     reason_code: str,
     reason_note: str,
 ) -> dict:
-    """Refund one paid seat to its original payment method."""
+    """Record a refund *request* for one cancelled seat.
+
+    A participant cancelling their own event must not move money on its own:
+    the spec has the admin choose a full, partial or no refund from the ledger.
+    This only writes the pending row the finance desk settles (the same shape
+    ``registrations.cancel_registration`` produces), so both cancellation
+    routes now behave identically and nothing leaves the gateway unattended.
+    """
     result = {"refundedPaise": 0, "refundPending": False}
     if reg.order_id is None or int(reg.fee_paise or 0) <= 0:
         return result
-    order = await db.get(PaymentOrder, reg.order_id)
+    order = (
+        await db.execute(
+            select(PaymentOrder)
+            .where(PaymentOrder.id == reg.order_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
     if order is None or order.status != "paid":
         return result
 
-    # One order can carry several seats. Refund only this seat's share, and
-    # never more than the order still holds un-refunded.
+    # One order can carry several seats. Request only this seat's share, and
+    # never more than the order still holds un-refunded/un-requested.
     already = (
         await db.execute(
             select(Refund).where(
@@ -700,36 +761,26 @@ async def _refund_seat(
             )
         )
     ).scalars().all()
-    refunded = sum(int(r.amount_paise) for r in already)
-    available = max(0, int(order.amount_paise) - refunded)
+    committed = sum(int(r.amount_paise) for r in already)
+    from app.services.payments import refundable_basis
+
+    available = max(0, refundable_basis(order) - committed)
     amount = min(int(reg.fee_paise), available)
     if amount <= 0:
         return result
 
-    try:
-        from app.services.payments import refund_order
-
-        await refund_order(
-            db,
-            order,
+    db.add(
+        Refund(
+            order_id=order.id,
             amount_paise=amount,
             reason_code=reason_code,
             reason_note=reason_note[:500],
-            requested_by_id=reg.user_id,
+            status="pending",
+            requested_by=reg.user_id,
         )
-        result["refundedPaise"] = amount
-    except Exception as exc:  # gateway outage must not keep the money
-        db.add(
-            Refund(
-                order_id=order.id,
-                amount_paise=amount,
-                reason_code=reason_code,
-                reason_note=f"{reason_note} (gateway refund failed: {str(exc)[:200]})"[:500],
-                status="pending",
-                requested_by_id=reg.user_id,
-            )
-        )
-        result["refundPending"] = True
+    )
+    result["refundPending"] = True
+    result["refundRequestedPaise"] = amount
     return result
 
 
@@ -741,12 +792,11 @@ async def remove_seat(
     edition: ConventionEdition,
     event_id: uuid.UUID,
 ) -> dict:
-    """Remove one live seat and settle its money.
+    """Remove one live seat and record its refund request.
 
-    Uses the same refund matrix as the plan: a paid seat outside the
-    cancellation window is refunded to the original method, an included/free
-    seat simply returns its allowance, and a per-team rider never takes the
-    team's money with them.
+    A paid seat outside the cancellation window becomes a pending refund the
+    finance desk decides on (full, partial or none); an included/free seat
+    simply returns its allowance. No money moves from this path.
     """
     reg = (
         await db.execute(
@@ -787,10 +837,13 @@ async def remove_seat(
     await revoke_for_registration(db, reg.id)
 
     # A held (unpaid) seat closes its order so a late payment cannot revive it.
-    if reg.order_id is not None:
-        order = await db.get(PaymentOrder, reg.order_id)
-        if order is not None and order.status == "created":
-            order.status = "expired"
+    # A shared order (multi-event or per_team) is only expired when no other
+    # live seat still references it.
+    from app.services.payments import expire_order_if_unshared
+
+    await expire_order_if_unshared(
+        db, reg.order_id, exclude_registration_id=reg.id
+    )
 
     result = {
         "removed": True,
@@ -800,12 +853,10 @@ async def remove_seat(
         "teamNewLeaderId": None,
     }
     if was_confirmed:
-        # A rider on a per-team payment owns no money; only their own share is
-        # settled (which is zero), and the team keeps the entry it paid for.
         owed = int(reg.fee_paise or 0)
         if owed > 0:
             result.update(
-                await _refund_seat(
+                await _request_seat_refund(
                     db,
                     reg=reg,
                     reason_code="attendee_cancelled",
@@ -855,7 +906,7 @@ async def remove_seat(
         action="registration.cancelled",
         resource_type="registration",
         resource_id=str(reg.id),
-        after={"reason": "worklist removal", "settlement": "refund"},
+        after={"reason": "worklist removal", "settlement": "refund_requested"},
     )
     await db.flush()
     cache_delete_pattern("public:*")
@@ -1148,7 +1199,9 @@ async def build_worklist(
             "count": len(covered_ids),
             "required": policy.included_event_count,
             "unlimited": int(policy.included_event_count) < 0,
-            "mode": policy.included_selection_mode or "up_to",
+            # The allowance is always "up to N included events"; there is no
+            # exact/up-to switch any more.
+            "mode": "up_to",
             "packOrder": int(getattr(policy, "allowance_pack_order", 0) or 0),
             "capPaise": policy.included_value_cap_paise,
             "valuePaise": frozen_value,
@@ -1239,7 +1292,6 @@ __all__ = [
     "FREE",
     "INCLUDED",
     "TEAM_PER_PARTICIPANT",
-    "TEAM_PER_TEAM",
     "allowance_pack",
     "basket_add",
     "basket_payload",

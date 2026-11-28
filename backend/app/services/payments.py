@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -76,6 +77,21 @@ async def create_gateway_order(order: PaymentOrder) -> str | None:
         return data["id"]
 
 
+def refundable_basis(order: PaymentOrder) -> int:
+    """How much of an order a refund may return.
+
+    The platform/service charge is not refundable - the checkout says so in as
+    many words - so it never enters the refundable ceiling. Comparing refunds to
+    ``order.amount_paise`` instead let a "full" refund hand back a fee the
+    policy keeps, and made a pass that collected INR 299 show INR 304.98 as
+    refundable.
+    """
+    return max(
+        0,
+        int(order.amount_paise or 0) - int(getattr(order, "platform_fee_paise", 0) or 0),
+    )
+
+
 def calculate_platform_fee(subtotal_paise: int, policy: Any | None) -> tuple[int, int]:
     """Return ``(platform_fee_paise, total_paise)`` for a given subtotal.
 
@@ -128,8 +144,18 @@ async def attach_gateway_order(db: AsyncSession, order: PaymentOrder) -> Payment
                         elif order_info.get("status") not in {"created", "attempted"}:
                             order.gateway_order_id = None
             except Exception as e:
-                logger.warning("Failed checking gateway order %s: %s", order.gateway_order_id, e)
-                return order
+                # Returning an order without a gateway id opens a checkout the
+                # browser cannot pay. Fail so the client shows a retry instead.
+                logger.warning(
+                    "gateway_order_lookup_failed order=%s error=%s",
+                    order.gateway_order_id,
+                    e,
+                )
+                raise AppError(
+                    "Could not reach the payment gateway. Please try again.",
+                    code="PAYMENT_GATEWAY_ERROR",
+                    status_code=502,
+                ) from e
         else:
             return order
     try:
@@ -179,7 +205,9 @@ async def attach_gateway_order(db: AsyncSession, order: PaymentOrder) -> Payment
     return order
 
 
-async def gateway_refund(payment_id: str, amount_paise: int) -> str | None:
+async def gateway_refund(
+    payment_id: str, amount_paise: int, idempotency_key: str | None = None
+) -> str | None:
     settings = get_settings()
     if not settings.payments_enabled:
         if settings.is_development:
@@ -189,10 +217,14 @@ async def gateway_refund(payment_id: str, amount_paise: int) -> str | None:
             code="PAYMENTS_NOT_CONFIGURED",
             status_code=503,
         )
+    headers = _auth_header()
+    if idempotency_key:
+        # Razorpay supports X-Refund-Idempotency (>=10 chars, A-Z a-z 0-9 - _).
+        headers["X-Refund-Idempotency"] = idempotency_key
     async with httpx.AsyncClient(timeout=GATEWAY_TIMEOUT) as client:
         resp = await client.post(
             f"https://api.razorpay.com/v1/payments/{payment_id}/refund",
-            headers=_auth_header(),
+            headers=headers,
             json={"amount": amount_paise},
         )
         resp.raise_for_status()
@@ -200,7 +232,9 @@ async def gateway_refund(payment_id: str, amount_paise: int) -> str | None:
         return data["id"]
 
 
-def _gateway_refund_sync(payment_id: str, amount_paise: int) -> str | None:
+def _gateway_refund_sync(
+    payment_id: str, amount_paise: int, idempotency_key: str | None = None
+) -> str | None:
     """Blocking Razorpay refund call, executed in a worker thread.
 
     The refund path used to await an async HTTP call on the request loop for a
@@ -217,10 +251,13 @@ def _gateway_refund_sync(payment_id: str, amount_paise: int) -> str | None:
             code="PAYMENTS_NOT_CONFIGURED",
             status_code=503,
         )
+    headers = _auth_header()
+    if idempotency_key:
+        headers["X-Refund-Idempotency"] = idempotency_key
     with httpx.Client(timeout=GATEWAY_TIMEOUT) as client:
         resp = client.post(
             f"https://api.razorpay.com/v1/payments/{payment_id}/refund",
-            headers=_auth_header(),
+            headers=headers,
             json={"amount": amount_paise},
         )
         resp.raise_for_status()
@@ -285,7 +322,8 @@ async def mark_order_paid(
     order.paid_at = datetime.now(UTC)
 
     payment_ref = transaction_id or f"pay_{order.id.hex[:16]}"
-    dialect = db.bind.dialect.name if db.bind is not None else "postgresql"
+    bind = db.get_bind()
+    dialect = bind.dialect.name if bind is not None else "postgresql"
     insert_stmt = sqlite_insert if dialect == "sqlite" else pg_insert
     await db.execute(
         insert_stmt(PaymentTransaction)
@@ -323,7 +361,7 @@ async def mark_order_paid(
             .scalars()
             .one()
         ) or 0
-        available = max(0, int(order.amount_paise) - int(already_committed))
+        available = max(0, refundable_basis(order) - int(already_committed))
         if available > 0:
             db.add(
                 Refund(
@@ -432,7 +470,7 @@ async def mark_order_paid(
                 .scalars()
                 .one()
             ) or 0
-            available = max(0, int(order.amount_paise) - int(already_committed))
+            available = max(0, refundable_basis(order) - int(already_committed))
             refund_amt = min(int(stranded_paise), available)
             if refund_amt > 0:
                 db.add(
@@ -454,11 +492,6 @@ async def mark_order_paid(
         from app.services.college_registrations import apply_paid_category_change
 
         await apply_paid_category_change(db, order)
-
-    elif order.purpose == "included_selection_delta":
-        from app.services.passes import apply_paid_selection_delta
-
-        await apply_paid_selection_delta(db, order)
 
     await db.flush()
     try:
@@ -482,29 +515,53 @@ async def mark_order_paid(
     cache_delete_pattern("admin:dashboard:*")
 
 
-async def expire_unpaid(db: AsyncSession) -> int:
+async def expire_unpaid(db: AsyncSession, *, edition_id: uuid.UUID | None = None) -> int:
     """Expire abandoned checkouts and free the capacity they were holding.
 
     Nothing used to call this, so every abandoned Razorpay modal left a
     `created` order forever and reserved event seats never came back.
+    When `edition_id` is given (the cron route path), only that edition's
+    orders and holds are touched.
     """
     from app.services.registrations import expire_reservations
 
     settings = get_settings()
     cutoff = datetime.now(UTC) - timedelta(minutes=settings.unpaid_order_ttl_minutes)
-    stale = list(
-        (
-            await db.execute(
-                select(PaymentOrder).where(
-                    PaymentOrder.status == "created",
-                    PaymentOrder.created_at < cutoff,
-                )
-            )
-        ).scalars()
+    stmt = select(PaymentOrder).where(
+        PaymentOrder.status == "created",
+        PaymentOrder.created_at < cutoff,
     )
+    if edition_id is not None:
+        stmt = stmt.where(PaymentOrder.edition_id == edition_id)
+    stale = list((await db.execute(stmt)).scalars())
     for order in stale:
+        # Never expire an order the gateway shows as captured: the customer's
+        # money is held but no pass was issued. Flag it for finance instead of
+        # silently losing the payment. On any gateway uncertainty, leave the
+        # order untouched for a later retry rather than risk expiring it.
+        if settings.payments_enabled and order.gateway_order_id:
+            try:
+                remote = await fetch_gateway_order(order.gateway_order_id)
+            except Exception as exc:  # gateway down / untested path
+                logger.warning(
+                    "expire_unpaid_gateway_check_failed",
+                    order=str(order.id),
+                    error=str(exc)[:200],
+                )
+                continue
+            if remote.get("status") == "paid":
+                order.status = "needs_reconciliation"
+                order.notes = {
+                    **(order.notes or {}),
+                    "needsReconciliation": True,
+                    "reason": "captured_at_gateway_before_expiry",
+                }
+                logger.warning(
+                    "unpaid_order_needs_reconciliation", order=str(order.id)
+                )
+                continue
         order.status = "expired"
-    released = await expire_reservations(db)
+    released = await expire_reservations(db, edition_id=edition_id)
     if stale:
         cache_delete_pattern("public:*")
         cache_delete_pattern("admin:dashboard:*")
@@ -560,6 +617,20 @@ async def fetch_gateway_payment(payment_id: str) -> dict[str, Any]:
         return resp.json()
 
 
+async def fetch_gateway_order(gateway_order_id: str) -> dict[str, Any]:
+    """Read the authoritative order status from Razorpay (e.g. ``paid``)."""
+    settings = get_settings()
+    if not settings.payments_enabled:
+        return {}
+    async with httpx.AsyncClient(timeout=GATEWAY_TIMEOUT) as client:
+        resp = await client.get(
+            f"https://api.razorpay.com/v1/orders/{gateway_order_id}",
+            headers=_auth_header(),
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+
 async def process_webhook(
     db: AsyncSession, event_payload: dict[str, Any], event_id: str
 ) -> None:
@@ -584,7 +655,18 @@ async def process_webhook(
         received_at=datetime.now(UTC),
         processed_at=datetime.now(UTC),
     )
-    db.add(entry)
+    try:
+        # Two deliveries of the same event can arrive at once. Only the request
+        # that inserts this row processes it; the loser rolls the whole
+        # transaction back and answers 200 so Razorpay stops retrying. A
+        # rolled-back savepoint expires every object here, so nothing loaded
+        # before it may be read afterwards.
+        async with db.begin_nested():
+            db.add(entry)
+            await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        return
 
     event_type = event_payload.get("event")
     if event_type in {"payment.captured", "payment.authorized", "order.paid"}:
@@ -700,6 +782,160 @@ async def process_webhook(
     await db.flush()
 
 
+async def expire_order_if_unshared(
+    db: AsyncSession,
+    order_id: uuid.UUID | None,
+    *,
+    exclude_registration_id: uuid.UUID,
+) -> bool:
+    """Expire an unpaid (created) order only when no other live seat needs it.
+
+    One order can pay for several seats (a multi-event add-on checkout or a
+    basket checkout). Expiring it while another non-cancelled registration
+    still references it would leave that seat unpayable, so the order is closed
+    only when the caller's seat is the last live one.
+    """
+    if order_id is None:
+        return False
+    order = await db.get(PaymentOrder, order_id)
+    if order is None or order.status != "created":
+        return False
+    other_live = (
+        await db.execute(
+            select(func.count(Registration.id)).where(
+                Registration.order_id == order_id,
+                Registration.id != exclude_registration_id,
+                Registration.status != "cancelled",
+            )
+        )
+    ).scalar() or 0
+    if other_live:
+        return False
+    order.status = "expired"
+    await db.flush()
+    return True
+
+
+async def _settled_refund_total(db: AsyncSession, order_id: uuid.UUID) -> int:
+    return int(
+        (
+            await db.execute(
+                select(func.coalesce(func.sum(Refund.amount_paise), 0)).where(
+                    Refund.order_id == order_id, Refund.status == "processed"
+                )
+            )
+        ).scalar()
+        or 0
+    )
+
+
+async def refund_in_flight_for_order(db: AsyncSession, order_id: uuid.UUID | None) -> bool:
+    """Is a full refund of this order accepted but not yet settled?
+
+    While the gateway is moving money back, the seat/pass deliberately stays
+    live (teardown waits for ``refund.processed``). That window must not let the
+    attendee through the door: a ticket whose money is on its way back is not a
+    ticket. Partial refunds keep the entitlement and do not block entry.
+    """
+    if order_id is None:
+        return False
+    order = await db.get(PaymentOrder, order_id)
+    if order is None:
+        return False
+    rows = (
+        await db.execute(
+            select(Refund.status, func.coalesce(func.sum(Refund.amount_paise), 0))
+            .where(
+                Refund.order_id == order_id,
+                Refund.status.in_(["pending", "processing", "processed"]),
+            )
+            .group_by(Refund.status)
+        )
+    ).all()
+    settled = 0
+    unsettled = 0
+    for status, amount in rows:
+        if status == "processed":
+            settled += int(amount or 0)
+        else:
+            unsettled += int(amount or 0)
+    return unsettled > 0 and settled + unsettled >= int(order.amount_paise or 0)
+
+
+async def settle_order_entitlements(
+    db: AsyncSession,
+    order: PaymentOrder,
+    *,
+    actor_id: uuid.UUID | None = None,
+    include_unsettled: bool = False,
+) -> bool:
+    """Remove what an order paid for, the moment its refund is issued.
+
+    A refund is issued when this service hands it to the gateway (or settles it
+    immediately without one). The bank can take days to move the money, and the
+    attendee must not keep the seat, ticket or pass during those days - that is
+    the "no refund and no seat" window companies never allow. So the default
+    path here counts the refund as soon as it exists; the gateway webhook calls
+    back with ``include_unsettled=False`` purely as an idempotent safety net for
+    rows that somehow reached settlement without passing through this function.
+
+    A partial refund keeps the entitlement (the attendee paid for it and is
+    keeping it). Returns True when the order is fully refunded and torn down.
+    """
+    total = int(
+        (
+            await db.execute(
+                select(func.coalesce(func.sum(Refund.amount_paise), 0)).where(
+                    Refund.order_id == order.id,
+                    Refund.status.in_(
+                        ("pending", "processing", "processed")
+                        if include_unsettled
+                        else ("processed",)
+                    ),
+                )
+            )
+        ).scalar()
+        or 0
+    )
+    if total < refundable_basis(order):
+        # Partial money back: the entitlement was paid for and is kept.
+        return False
+
+    order.status = "refunded"
+    if order.purpose == "pass" and order.linked_record_id:
+        # Legacy rows only. Refunding the money must take the pass back: this
+        # direction only ever removes an entitlement, so it is safe on a
+        # historic order (activating one is not - see mark_order_paid).
+        user_pass = await db.get(ConventionPass, order.linked_record_id)
+        if user_pass is not None and user_pass.status != "refunded":
+            user_pass.status = "refunded"
+            await revoke_for_pass(db, user_pass.id)
+            from app.services.passes import release_event_entitlements
+
+            await release_event_entitlements(
+                db,
+                user_id=user_pass.user_id,
+                edition_id=user_pass.edition_id,
+                reason="Legacy pass order refunded",
+                refund_paid_events=True,
+                actor_id=actor_id,
+            )
+
+    registrations = list(
+        (
+            await db.execute(select(Registration).where(Registration.order_id == order.id))
+        ).scalars()
+    )
+    for reg in registrations:
+        if reg.status in ("confirmed", "reserved", "pending"):
+            reg.status = "cancelled"
+            reg.cancelled_at = datetime.now(UTC)
+            reg.cancelled_by = reg.cancelled_by or "refund"
+            await revoke_for_registration(db, reg.id)
+    await db.flush()
+    return True
+
+
 async def refund_order(
     db: AsyncSession,
     order: PaymentOrder,
@@ -707,11 +943,38 @@ async def refund_order(
     reason_code: str,
     reason_note: str | None = None,
     requested_by_id: uuid.UUID | None = None,
+    *,
+    execute: bool = True,
 ) -> Refund:
+    """The single point where refund money moves.
+
+    ``execute=True`` calls the payment gateway and tears down the entitlement;
+    this is reachable from exactly one place - the finance desk approving a
+    queued request in the Refunds section. ``execute=False`` records the request
+    as ``pending`` and changes no money, no seat and no pass, which is what every
+    other path uses: attendee cancellation, admin force-cancel, event/edition
+    cancellation, pass rejection, desk refund and the automatic cascades.
+    """
     if order.status != "paid":
         raise ValidationFailed("Only a paid order can be refunded.")
     if amount_paise <= 0:
         raise ValidationFailed("The refund amount must be greater than zero.")
+
+    # Lock the order row for the duration of this transaction so two concurrent
+    # refunds cannot both read the same "already refunded" total and both pass
+    # the cap check. populate_existing refreshes a possibly-stale cached row
+    # before the status is re-checked under the lock.
+    locked = (
+        await db.execute(
+            select(PaymentOrder)
+            .where(PaymentOrder.id == order.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().one()
+    if locked.status != "paid":
+        raise ValidationFailed("Only a paid order can be refunded.")
+    order = locked
 
     # The cap counts money that is committed or queued. Including "pending"
     # prevents the Finance form from opening a second refund while a
@@ -730,7 +993,7 @@ async def refund_order(
         .scalars()
         .one()
     )
-    remaining = order.amount_paise - int(already or 0)
+    remaining = refundable_basis(order) - int(already or 0)
 
     # A college registration can own several orders (the base pass plus every
     # category-change delta). The registration desk refunds against that whole
@@ -739,7 +1002,14 @@ async def refund_order(
     # refund the desk can legitimately make.
     reg_row = None
     registration_remaining = None
-    if order.purpose in ("college_registration", "college_registration_delta"):
+    # "pass" is the legacy purpose for the same money: a convention pass order.
+    # Leaving it out let a processed refund exist while the pass record still
+    # claimed nothing had been returned.
+    if order.purpose in (
+        "college_registration",
+        "college_registration_delta",
+        "pass",
+    ):
         from app.models.registration import CollegeRegistration
 
         if order.linked_record_id is not None:
@@ -809,8 +1079,15 @@ async def refund_order(
         )
 
     try:
-        gateway_id = await asyncio.to_thread(
-            _gateway_refund_sync, transaction.gateway_payment_id, amount_paise
+        gateway_id = (
+            await asyncio.to_thread(
+                _gateway_refund_sync,
+                transaction.gateway_payment_id,
+                amount_paise,
+                f"rfnd-{order.id.hex[:16]}-{amount_paise}",
+            )
+            if execute
+            else None
         )
     except AppError:
         raise
@@ -823,7 +1100,7 @@ async def refund_order(
             code="REFUND_GATEWAY_ERROR",
             status_code=502,
         ) from exc
-    if not gateway_id:
+    if execute and not gateway_id:
         raise AppError(
             "The payment gateway did not return a refund id. Nothing was changed; try again.",
             code="REFUND_GATEWAY_ERROR",
@@ -847,8 +1124,13 @@ async def refund_order(
     # Without a live gateway the mock moves the money immediately.
     settings = get_settings()
     settled_now = not settings.payments_enabled
-    refund_status = "processed" if settled_now else "processing"
-    processed_at = datetime.now(UTC) if settled_now else None
+    # A queued request is money nobody has moved yet: it stays pending, is not
+    # marked approved and carries no gateway id until finance approves it.
+    if not execute:
+        refund_status = "pending"
+    else:
+        refund_status = "processed" if settled_now else "processing"
+    processed_at = datetime.now(UTC) if (settled_now and execute) else None
     if refund is not None:
         refund.transaction_id = transaction.id if transaction else None
         refund.reason_code = reason_code
@@ -866,7 +1148,7 @@ async def refund_order(
             reason_note=reason_note,
             status=refund_status,
             requested_by=requested_by_id,
-            approved_by=requested_by_id,
+            approved_by=requested_by_id if execute else None,
             gateway_refund_id=gateway_id,
             processed_at=processed_at,
         )
@@ -887,42 +1169,69 @@ async def refund_order(
         .one()
     ) or 0
 
-    full_refund = amount_paise >= remaining
+    # Two different questions, two different answers. An *order* is refunded
+    # once its own money is back; the *registration* (which may own several
+    # orders) is only fully refunded when all of its money is back. Conflating
+    # them left a fully returned order sitting on "paid", so the finance table
+    # and the gateway disagreed about money that had already left.
+    order_full_refund = amount_paise >= remaining
+    full_refund = order_full_refund
     if registration_remaining is not None:
         full_refund = amount_paise >= registration_remaining
-    if full_refund:
-        # A full refund must also take back the entitlement it paid for.
-        order.status = "refunded"
-        if order.purpose == "pass" and order.linked_record_id:
-            # Legacy rows only. Refunding the money must take the pass back:
-            # this direction only ever removes an entitlement, so it is safe on
-            # a historic order (activating one is not - see mark_order_paid).
-            user_pass = await db.get(ConventionPass, order.linked_record_id)
-            if user_pass is not None and user_pass.status != "refunded":
-                user_pass.status = "refunded"
-                await revoke_for_pass(db, user_pass.id)
-                # The pass either came with a seat allowance or the attendee
-                # bought seats on top. Refunding its money without releasing
-                # them left a live seat and ticket behind a dead pass.
-                from app.services.passes import release_event_entitlements
 
-                await release_event_entitlements(
-                    db,
-                    user_id=user_pass.user_id,
-                    edition_id=user_pass.edition_id,
-                    reason="Legacy pass order refunded",
-                    refund_paid_events=True,
-                    try_gateway=settled_now,
-                    actor_id=requested_by_id,
+    if execute and settled_now:
+        # Money moved now (mock/manual settlement): take the entitlement back
+        # with it. ``settle_order_entitlements`` only fires when the order's
+        # whole amount is back, so a partial refund keeps the seat.
+        await settle_order_entitlements(db, order, actor_id=requested_by_id)
+    else:
+        if execute:
+            # A live gateway has accepted the refund. The bank may take days, but
+            # the seat, pass and ticket go now: an attendee must never keep using
+            # (or keep a resellable seat for) something whose money is on its way
+            # back. The order flips to refunded with them, and the ledger shows the
+            # refund as in flight until the webhook settles it.
+            await settle_order_entitlements(
+                db, order, actor_id=requested_by_id, include_unsettled=True
+            )
+
+    if not execute:
+        # Queued only: no entitlement changes here. The cancellation that asked
+        # for this refund already decided what happens to the seat/pass. A
+        # convention pass does need the request visible on its own record, or
+        # the registration desk keeps showing the pass as if nothing was asked.
+        if order.purpose in (
+            "college_registration",
+            "college_registration_delta",
+            "pass",
+        ) or reg_row is not None:
+            from app.models.registration import CollegeRegistration
+
+            col_reg = reg_row or (
+                await db.execute(
+                    select(CollegeRegistration).where(
+                        CollegeRegistration.order_id == order.id
+                    )
                 )
-        if order.purpose == "college_registration" or (
-            reg_row is not None and full_refund
+            ).scalars().first()
+            if col_reg is not None and col_reg.refund_status != "completed":
+                col_reg.refund_status = "initiated"
+                col_reg.refund_id = refund.id
+        await db.flush()
+        cache_delete_pattern("admin:dashboard:*")
+        return refund
+
+    if full_refund:
+        # The convention pass is sold through a college_registration order.
+        # Refunding it has to mirror the registration-desk rejection: the bill
+        # stays, but the pass, its ticket and the free included-event selections
+        # die with it. Skipping this left attendees with a live QR in the portal
+        # even after their money was returned.
+        if (
+            order.purpose
+            in ("college_registration", "college_registration_delta", "pass")
+            or reg_row is not None
         ):
-            # The convention pass is sold through a college_registration order.
-            # Refunding it has to mirror the registration-desk rejection: the
-            # bill stays, but the pass, its ticket and the free included-event
-            # selections die with it. Skipping this left attendees with a live
-            # QR in the portal even after their money was returned.
             from app.models.registration import CollegeRegistration
 
             col_reg = (
@@ -936,8 +1245,8 @@ async def refund_order(
                 col_reg = reg_row
             if col_reg is not None and col_reg.payment_status == "paid":
                 col_reg.payment_status = "refunded"
-                # "Completed" only once the money settled; a live gateway refund
-                # is still processing, so a refund.failed webhook can correct it.
+                # The pass dies with the seat. ``processing`` only says the bank
+                # has not answered yet; the attendee is already out.
                 col_reg.refund_status = "completed" if settled_now else "processing"
                 col_reg.refund_amount_paise = int(refunded_total)
                 col_reg.refund_id = refund.id
@@ -968,18 +1277,6 @@ async def refund_order(
                     reason="Convention pass refunded",
                     actor_id=requested_by_id,
                 )
-        registrations = list(
-            (
-                await db.execute(
-                    select(Registration).where(Registration.order_id == order.id)
-                )
-            ).scalars()
-        )
-        for reg in registrations:
-            if reg.status in ("confirmed", "reserved", "pending"):
-                reg.status = "cancelled"
-                reg.cancelled_at = datetime.now(UTC)
-                await revoke_for_registration(db, reg.id)
     elif order.purpose in ("college_registration", "college_registration_delta"):
         # Partial refund: record it on the pass so the desk can see how much has
         # gone back and finish the rest later. The pass itself stays valid (the

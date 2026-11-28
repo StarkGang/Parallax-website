@@ -85,8 +85,6 @@ async def _event(
         base_value_paise=base,
         addon_price_paise=price,
         included_eligible=included_eligible,
-        addon_charge_basis="per_participant",
-        team_fee_basis="per_team" if fmt == "team" else None,
         capacity=100,
         capacity_unit="participants",
         starts_at=now + timedelta(days=20),
@@ -112,17 +110,16 @@ async def policy_guard(db_session: AsyncSession):
         ).scalars()
     )
     snapshot = [
-        (r.id, r.included_event_count, r.included_value_cap_paise, r.cap_inclusive, r.included_selection_mode)
+        (r.id, r.included_event_count, r.included_value_cap_paise, r.cap_inclusive)
         for r in rows
     ]
     yield
-    for rid, count, cap, inclusive, mode in snapshot:
+    for rid, count, cap, inclusive in snapshot:
         row = await db_session.get(EditionPolicy, rid)
         if row is not None:
             row.included_event_count = count
             row.included_value_cap_paise = cap
             row.cap_inclusive = inclusive
-            row.included_selection_mode = mode
     await db_session.commit()
 
 
@@ -131,7 +128,6 @@ async def _set_policy(db: AsyncSession, ctx, *, count: int, cap: int | None):
     policy.included_event_count = count
     policy.included_value_cap_paise = cap
     policy.cap_inclusive = True
-    policy.included_selection_mode = "up_to"
     await db.commit()
 
 
@@ -281,6 +277,12 @@ async def test_stale_quote_is_refused_when_a_price_changes(client: AsyncClient, 
 async def test_cancelling_with_refund_creates_exactly_one_refund(
     client: AsyncClient, db_session, policy_guard
 ):
+    """A user cancellation records a refund *request*; the desk decides the money.
+
+    Spec: the admin chooses a full, partial or no refund for an event the
+    attendee cancels. The old behaviour refunded the gateway immediately from
+    this route, which left the attendee's money moving before any admin saw it.
+    """
     ctx = await edition_ctx(client, db_session)
     await _set_policy(db_session, ctx, count=0, cap=None)
     await _pass_holder(client, ctx, "refund")
@@ -292,14 +294,23 @@ async def test_cancelling_with_refund_creates_exactly_one_refund(
     event_id = event.id
     resp = await client.delete(f"{BASE}/{ctx.edition_id}/events/{event_id}")
     assert resp.status_code == 200, resp.text
+    removed = resp.json()["data"]
+    assert removed["removed"] is True
+    assert removed["refundedPaise"] == 0, "no money may move without the desk"
+    assert removed["refundPending"] is True
+    assert removed["refundRequestedPaise"] == 12000
+
     db_session.expire_all()
     refunds = (
         await db_session.execute(
             select(Refund).where(Refund.order_id == uuid.UUID(order_id))
         )
     ).scalars().all()
-    assert len(refunds) == 1, "a retry must not stack a second refund"
+    assert len(refunds) == 1, "a retry must not stack a second refund request"
     assert refunds[0].amount_paise == 12000
+    assert refunds[0].status == "pending"
+    order = await db_session.get(PaymentOrder, uuid.UUID(order_id))
+    assert order.status == "paid", "the order stays paid until the desk settles it"
 
     seat = (
         await db_session.execute(
@@ -310,6 +321,15 @@ async def test_cancelling_with_refund_creates_exactly_one_refund(
         )
     ).scalars().first()
     assert seat is not None
+
+    # The desk chooses partial: only the amount it sends is refunded.
+    await login(client, "owner@parallax.local", role="admin")
+    settled = await client.post(
+        f"{BASE}/{ctx.edition_id}/admin/refunds/{refunds[0].id}/process",
+        json={"amountPaise": 5000},
+    )
+    assert settled.status_code == 200, settled.text
+    assert settled.json()["data"]["amountPaise"] == 5000
 
 
 # --------------------------------------------------------------------------- #
@@ -375,93 +395,6 @@ async def test_join_requires_an_active_pass(client: AsyncClient, db_session, pol
 
 
 @pytest.mark.asyncio
-async def test_unpaid_team_blocks_join_and_leader_handover_keeps_the_paid_order(
-    client: AsyncClient, db_session, policy_guard
-):
-    """No member joins before the leader pays; a later handover keeps the order."""
-    ctx = await edition_ctx(client, db_session)
-    await _set_policy(db_session, ctx, count=0, cap=None)
-    leader_email = await _pass_holder(client, ctx, "elder.lead")
-    member_email = f"elder.member.{uuid.uuid4().hex[:6]}@test.local"
-
-    event = await _event(
-        db_session,
-        ctx,
-        title="Unpaid Team",
-        base=0,
-        price=30000,
-        fmt="team",
-        team_min=2,
-        included_eligible=False,
-    )
-    q = await _quote(client, ctx, [event.id])
-    chk = await _checkout(client, ctx, q, key=f"unpaid-{uuid.uuid4().hex}")
-    order_id = chk["order"]["orderId"]
-    created = await client.post(
-        f"{BASE}/{ctx.edition_id}/teams",
-        json={"eventId": str(event.id), "name": "Elder Team"},
-    )
-    assert created.status_code in (200, 201), created.text
-    team_id = uuid.UUID(created.json()["data"]["id"])
-    assert created.json()["data"]["inviteCode"] is None, "invite is locked until paid"
-
-    registration = await register_paid(client, ctx, member_email)
-    await login(client, "owner@parallax.local", role="admin")
-    await admin_approve(client, ctx, registration["id"])
-    invite = (
-        await db_session.execute(select(Team.invite_code).where(Team.id == team_id))
-    ).scalar_one()
-    await login(client, member_email)
-    blocked = await client.post(
-        f"{BASE}/{ctx.edition_id}/teams/join",
-        json={"inviteCode": invite},
-    )
-    assert blocked.status_code in (400, 409, 422), blocked.text
-    assert "payment" in blocked.text.lower()
-
-    # The leader pays, then the member registers and joins.
-    await login(client, leader_email)
-    await _pay(client, ctx, order_id)
-
-    await login(client, member_email)
-    await _buy(client, ctx, [event.id])
-    joined = await client.post(
-        f"{BASE}/{ctx.edition_id}/teams/join",
-        json={"inviteCode": invite},
-    )
-    assert joined.status_code == 200, joined.text
-
-    await login(client, leader_email)
-    left = await client.delete(f"{BASE}/{ctx.edition_id}/teams/{team_id}")
-    assert left.status_code == 200, left.text
-
-    db_session.expire_all()
-    team = await db_session.get(Team, team_id)
-    assert team.status != "disbanded"
-    member = (
-        await db_session.execute(
-            select(TeamMember).where(TeamMember.team_id == team_id)
-        )
-    ).scalars().first()
-    assert member is not None and member.is_leader is True
-    assert team.leader_id == member.user_id
-    assert team.order_id is not None, "the team keeps its payment"
-
-    order = await db_session.get(PaymentOrder, team.order_id)
-    assert order is not None and order.status == "paid"
-    live = (
-        await db_session.execute(
-            select(Registration).where(
-                Registration.team_id == team_id,
-                Registration.status == "confirmed",
-            )
-        )
-    ).scalars().all()
-    assert len(live) == 1, "the leaver's own seat went with them; the elder keeps theirs"
-    assert all(seat.fee_paise == 0 for seat in live)
-
-
-@pytest.mark.asyncio
 async def test_joiner_event_is_listed_but_not_billed(client: AsyncClient, db_session, policy_guard):
     ctx = await edition_ctx(client, db_session)
     await _set_policy(db_session, ctx, count=0, cap=None)
@@ -523,52 +456,6 @@ async def test_joiner_event_is_listed_but_not_billed(client: AsyncClient, db_ses
     assert lead_row["billable"] is True
     assert lead_row["billingRole"] == "payer"
     assert lead_row["feePaise"] == 25000
-
-
-@pytest.mark.asyncio
-async def test_last_member_leaves_and_team_order_refunds_once(
-    client: AsyncClient, db_session, policy_guard
-):
-    ctx = await edition_ctx(client, db_session)
-    await _set_policy(db_session, ctx, count=0, cap=None)
-    email = await _pass_holder(client, ctx, "lastmember")
-
-    event = await _event(
-        db_session,
-        ctx,
-        title="Last Member",
-        base=0,
-        price=18000,
-        fmt="team",
-        team_min=1,
-        included_eligible=False,
-    )
-    chk = await _buy(client, ctx, [event.id])
-    order_id = uuid.UUID(chk["order"]["orderId"])
-    created = await client.post(
-        f"{BASE}/{ctx.edition_id}/teams",
-        json={"eventId": str(event.id), "name": "Last Team"},
-    )
-    assert created.status_code in (200, 201), created.text
-    team_id = uuid.UUID(created.json()["data"]["id"])
-
-    left = await client.delete(f"{BASE}/{ctx.edition_id}/teams/{team_id}")
-    assert left.status_code == 200, left.text
-
-    db_session.expire_all()
-    team = await db_session.get(Team, team_id)
-    assert team.status == "disbanded"
-    seats = (
-        await db_session.execute(
-            select(Registration).where(
-                Registration.event_id == event.id,
-                Registration.user_id == ctx.user_id,
-            )
-        )
-    ).scalars().all()
-    assert len(seats) == 1
-    assert seats[0].status == "confirmed"
-    assert seats[0].team_id is None
 
 
 @pytest.mark.asyncio

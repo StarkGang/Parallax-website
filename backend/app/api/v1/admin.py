@@ -11,10 +11,11 @@ from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AuthContext, require_permission, require_any_permission, require_min_role
+from app.api.deps import AuthContext, require_permission, require_any_permission, require_min_role, require_permission_or_cron
 from app.integrations.storage import get_storage
 from app.core.attendee import decode_food, decode_gender
 from app.core.cache import cache_delete_pattern
+from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.errors import Conflict, NotFound, StepUpRequired, ValidationFailed
 from app.core.permissions import permissions_for
@@ -27,6 +28,7 @@ from app.models.commerce import (
     ConventionPass,
     IncludedEventSelection,
     PaymentOrder,
+    PaymentTransaction,
     Refund,
     Registration,
     Team,
@@ -203,10 +205,17 @@ async def dispatch_email_outbox(
 )
 async def expire_orders(
     edition_id: uuid.UUID,
+    ctx: AuthContext | None = Depends(require_permission_or_cron("settings.manage")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Cron-friendly sweep: expire abandoned checkouts and release holds."""
-    expired = await payment_service.expire_unpaid(db)
+    """Cron-friendly sweep: expire abandoned checkouts and release holds.
+
+    Callable by a scheduler holding MAINTENANCE_CRON_TOKEN (X-Cron-Token header)
+    or by staff with the settings.manage permission. The sweep is scoped to the
+    edition in the path: an unauthenticated or low-trust caller must never be
+    able to act on payment state outside it.
+    """
+    expired = await payment_service.expire_unpaid(db, edition_id=edition_id)
     await db.commit()
     return {"data": {"expired": expired}}
 
@@ -378,10 +387,8 @@ async def policies(
                 "id": str(p.id),
                 "version": p.version,
                 "isCurrent": p.is_current,
-                "passPricePaise": p.pass_price_paise,
                 "lunchIncludedDays": p.lunch_included_days or [],
                 "includedEventCount": p.included_event_count,
-                "includedSelectionMode": getattr(p, "included_selection_mode", "exact"),
                 "includedValueCapPaise": p.included_value_cap_paise,
                 "capInclusive": p.cap_inclusive,
                 "allowancePackOrder": int(getattr(p, "allowance_pack_order", 0) or 0),
@@ -392,7 +399,6 @@ async def policies(
                 "holdMinutes": p.hold_minutes,
                 "addonRequiresPass": p.addon_requires_pass,
                 "teamMembersRequirePass": p.team_members_require_pass,
-                "teamFeeBasisDefault": p.team_fee_basis_default,
                 "selectionChangeDeadline": edition_service.aware(p.selection_change_deadline).isoformat() if p.selection_change_deadline else None,
                 "reason": p.reason,
                 "createdAt": edition_service.aware(p.created_at).isoformat() if p.created_at else None,
@@ -839,6 +845,9 @@ async def payments_list(
     # a second round-trip and without double-counting pending placeholders.
     order_ids = [o.id for o, _ in rows]
     refund_totals: dict = {}
+    settled_totals: dict = {}
+    pending_refunds: dict = {}
+    seats_by_order: dict = {}
     if order_ids:
         r_rows = (
             await db.execute(
@@ -851,16 +860,91 @@ async def payments_list(
             )
         ).all()
         refund_totals = {oid: int(amt or 0) for oid, amt in r_rows}
+        s_rows = (
+            await db.execute(
+                select(Refund.order_id, func.coalesce(func.sum(Refund.amount_paise), 0))
+                .where(
+                    Refund.order_id.in_(order_ids),
+                    Refund.status == "processed",
+                )
+                .group_by(Refund.order_id)
+            )
+        ).all()
+        settled_totals = {oid: int(amt or 0) for oid, amt in s_rows}
+        p_rows = (
+            await db.execute(
+                select(Refund.order_id, func.count(Refund.id))
+                .where(Refund.order_id.in_(order_ids), Refund.status == "pending")
+                .group_by(Refund.order_id)
+            )
+        ).all()
+        pending_refunds = {oid: int(count or 0) for oid, count in p_rows}
+        seat_rows = (
+            await db.execute(
+                select(Registration.order_id, Registration.status, Registration.fee_paise, Event.title)
+                .join(Event, Event.id == Registration.event_id)
+                .where(Registration.order_id.in_(order_ids))
+                .order_by(Registration.created_at.asc())
+            )
+        ).all()
+        for oid, status, fee, title in seat_rows:
+            seats_by_order.setdefault(oid, []).append(
+                {"eventTitle": title, "status": status, "feePaise": int(fee or 0)}
+            )
+
+    def display_status(order, refunded: int, settled: int) -> str:
+        """One honest word for the row.
+
+        ``paid`` on an order that already returned half its money sent the desk
+        hunting for the refund it had just issued. The raw order status cannot
+        tell a settled payment from a partly refunded one, so the panel gets a
+        derived value instead. ``refund_in_flight`` is the honest answer while
+        the bank is moving the money: the seats are already gone, but the refund
+        itself has not landed.
+        """
+        # Compare against what a refund can actually return: the platform
+        # charge is kept, so an order is fully refunded at its refundable
+        # basis, not at its full charge.
+        amount = payment_service.refundable_basis(order)
+        unsettled = refunded - settled
+        if unsettled > 0 and amount > 0 and refunded >= amount:
+            return "refund_in_flight"
+        if order.status == "refunded" or (amount > 0 and settled >= amount):
+            return "refunded"
+        if settled > 0:
+            return "partially_refunded"
+        if refunded > 0 or pending_refunds.get(order.id):
+            return "refund_pending"
+        return order.status
+
     return {
         "data": [
             {
                 "id": str(o.id),
+                "shortId": _short_id(o.id),
                 "userName": u.full_name,
                 "userEmail": u.email,
                 "purpose": o.purpose,
+                "purposeLabel": REFUND_PURPOSE_LABELS.get(o.purpose, o.purpose),
                 "amountPaise": o.amount_paise,
                 "refundedPaise": refund_totals.get(o.id, 0),
+                "settledRefundPaise": settled_totals.get(o.id, 0),
+                "inFlightRefundPaise": max(
+                    0, refund_totals.get(o.id, 0) - settled_totals.get(o.id, 0)
+                ),
+                "platformFeePaise": int(getattr(o, "platform_fee_paise", 0) or 0),
+                "refundablePaise": max(
+                    0, payment_service.refundable_basis(o) - refund_totals.get(o.id, 0)
+                ),
+                "pendingRefundCount": pending_refunds.get(o.id, 0),
                 "status": o.status,
+                "displayStatus": display_status(
+                    o, refund_totals.get(o.id, 0), settled_totals.get(o.id, 0)
+                ),
+                "seats": seats_by_order.get(o.id, []),
+                "liveSeatCount": len(
+                    [s for s in seats_by_order.get(o.id, []) if s["status"] in ("confirmed", "reserved", "pending")]
+                ),
                 "gatewayOrderId": o.gateway_order_id,
                 "createdAt": edition_service.aware(o.created_at).isoformat() if o.created_at else None,
                 "paidAt": edition_service.aware(o.paid_at).isoformat() if o.paid_at else None,
@@ -888,9 +972,41 @@ async def create_refund(
         reason_code=payload.reason_code,
         reason_note=payload.reason_note,
         requested_by_id=ctx.user.id,
+        # Queue the request; the finance desk approves it in the Refunds
+        # section, which is the only place that moves money.
+        execute=False,
     )
+    committed = (
+        (
+            await db.execute(
+                select(func.coalesce(func.sum(Refund.amount_paise), 0)).where(
+                    Refund.order_id == order.id,
+                    Refund.status.in_(["pending", "processing", "processed"]),
+                )
+            )
+        )
+        .scalars()
+        .one()
+    ) or 0
+    order_amount = payment_service.refundable_basis(order)
     await db.commit()
-    return {"data": {"refundId": str(refund.id), "status": refund.status}}
+    # The panel repeats this amount back to the operator. ``refund_order`` may
+    # settle less than was typed (a single order can only return its own money,
+    # even when the registration still holds more), so the honest figure is the
+    # one on the refund row, not the one in the request.
+    return {
+        "data": {
+            "refundId": str(refund.id),
+            "status": refund.status,
+            "amountPaise": int(refund.amount_paise or 0),
+            "remainingPaise": max(0, order_amount - int(committed)),
+            # The part of the charge no refund can return (the platform fee).
+            "retainedPlatformFeePaise": int(
+                getattr(order, "platform_fee_paise", 0) or 0
+            ),
+            "orderStatus": order.status,
+        }
+    }
 
 
 @router.post("/refunds/{refund_id}/process", dependencies=[Depends(limiter("admin_refund", 30, 60))])
@@ -898,17 +1014,36 @@ async def process_pending_refund(
     edition_id: uuid.UUID,
     refund_id: uuid.UUID,
     request: Request,
-    ctx: AuthContext = Depends(require_permission("finance.write")),
+    # Refunding money is a step-up action: any staff account must have MFA and a
+    # freshly confirmed authenticator code, even if its role does not normally
+    # require MFA. No refund settles without it.
+    ctx: AuthContext = Depends(require_permission("finance.write", step_up=True, mfa=True)),
     db: AsyncSession = Depends(get_db),
+    payload: AdminProcessRefundPayload | None = None,
 ) -> dict:
-    rf = await db.get(Refund, refund_id)
+    """Settle a pending refund request.
+
+    ``amountPaise`` is optional: leaving it out refunds the whole request (the
+    old behaviour). Sending a smaller amount settles only that slice, which is
+    how the desk records a *partial* refund on a cancellation the attendee
+    asked for. The rest of the request is dropped, so the desk can start a new
+    request for the remainder if it decides to return more later.
+    """
+    rf = (
+        await db.execute(
+            select(Refund)
+            .where(Refund.id == refund_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
     if rf is None:
         raise NotFound("Refund request not found.")
     order = await payment_service.order_for(db, rf.order_id)
     if order.edition_id != edition_id:
         raise NotFound("Refund request not found in this edition.")
     if rf.status == "processed":
-        return {"data": {"refundId": str(rf.id), "status": rf.status, "amountPaise": rf.amount_paise}}
+        raise Conflict("Refund has already been processed.")
     if rf.status == "processing" and rf.gateway_refund_id:
         settings = get_settings()
         if settings.payments_enabled and not rf.gateway_refund_id.startswith("rfnd_mock_"):
@@ -928,14 +1063,36 @@ async def process_pending_refund(
         await db.commit()
         return {"data": {"refundId": str(rf.id), "status": rf.status, "amountPaise": rf.amount_paise}}
 
-    if rf.status not in ("pending", "failed"):
+    if rf.status == "processing" and not rf.gateway_refund_id:
+        # The desk ticked "processing" by hand without ever calling the gateway.
+        # That is still only a request, so approval must be allowed to send it.
+        pass
+    elif rf.status not in ("pending", "failed"):
         raise Conflict(f"Refund is already {rf.status}.")
 
     # Retire the pending placeholder before calling refund_order so refund_order
     # creates a fresh gateway/processed refund row cleanly.
+    original_requested_by = rf.requested_by
     reason_code = rf.reason_code or "admin_confirmed"
-    reason_note = rf.reason_note
-    amount_paise = rf.amount_paise
+    reason_note = payload.reason_note if payload and payload.reason_note else rf.reason_note
+    original_amount = int(rf.amount_paise)
+    amount_paise = original_amount
+    if payload is not None and payload.amount_paise is not None:
+        requested = int(payload.amount_paise)
+        if requested <= 0:
+            raise ValidationFailed("The refund amount must be greater than zero.")
+        if requested > original_amount:
+            raise ValidationFailed(
+                f"This request is only for INR {original_amount / 100:.2f}."
+            )
+        amount_paise = requested
+    remainder_paise = max(0, original_amount - amount_paise)
+    if remainder_paise > 0:
+        partial_tag = (
+            f"Partial settlement: INR {amount_paise / 100:.2f} of "
+            f"INR {original_amount / 100:.2f} (INR {remainder_paise / 100:.2f} retained)."
+        )
+        reason_note = f"{reason_note} — {partial_tag}" if reason_note else partial_tag
     await db.delete(rf)
     await db.flush()
 
@@ -947,8 +1104,64 @@ async def process_pending_refund(
         reason_note=reason_note,
         requested_by_id=ctx.user.id,
     )
+    if original_requested_by is not None:
+        # Who asked for the money does not change because finance approved it:
+        # the cascade that queued this request (a rejection, a cancelled event)
+        # is the audit answer, and the approver is recorded separately.
+        new_rf.requested_by = original_requested_by
+        await db.flush()
+    await record(
+        db,
+        request,
+        actor_id=ctx.user.id,
+        actor_role=_role(ctx, edition_id),
+        action="refund.processed",
+        resource_type="refund",
+        resource_id=str(new_rf.id),
+        before={"requestedAmountPaise": original_amount, "previousRefundId": str(refund_id)},
+        after={
+            "settledAmountPaise": new_rf.amount_paise,
+            "remainderPaise": remainder_paise,
+            "status": new_rf.status,
+            "orderId": str(order.id),
+        },
+    )
     await db.commit()
     return {"data": {"refundId": str(new_rf.id), "status": new_rf.status, "amountPaise": new_rf.amount_paise}}
+
+
+REFUND_PURPOSE_LABELS = {
+    "registration": "Event registration",
+    "college_registration": "College registration",
+    "college_registration_delta": "Registration upgrade",
+    "pass": "Convention pass",
+}
+
+REFUND_REASON_LABELS = {
+    "requested_by_participant": "Requested by participant",
+    "booking_cancelled": "Booking cancelled",
+    "event_cancelled": "Event cancelled",
+    "payment_failed": "Payment failed",
+    "amount_mismatch": "Amount mismatch",
+    "legacy_order": "Legacy order cleanup",
+    "duplicate": "Duplicate payment",
+    "other": "Other / manual",
+    "admin_force_cancel": "Force-removed by admin",
+    "admin_event_refund": "Registration refund by admin",
+    "admin_confirmed": "Confirmed by finance",
+    "attendee_cancelled": "Cancelled by the attendee",
+    "pass_not_active": "Pass no longer active",
+    "late_payment": "Late payment returned",
+    "edition_cancelled": "Edition cancelled",
+    "category_change_closed": "Category-change window closed",
+    "resubmission_expired": "Fix-it window expired",
+    "registration_rejected": "Registration rejected",
+    **registration_service.REJECTION_REASONS,
+}
+
+
+def _short_id(value: uuid.UUID | None) -> str | None:
+    return str(value)[:8] if value else None
 
 
 @router.get("/refunds")
@@ -957,30 +1170,177 @@ async def refunds(
     ctx: AuthContext = Depends(require_permission("finance.read")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    rows = list(
-        (
-            await db.execute(
-                select(Refund).join(PaymentOrder, PaymentOrder.id == Refund.order_id).where(PaymentOrder.edition_id == edition_id)
-                .order_by(Refund.created_at.desc())
+    """Every refund in the edition with enough context to act on it.
+
+    A refund row on its own only carries an order UUID, so the finance desk could
+    not tell *whose* money it is, *what* was bought, or *who* asked for it. This
+    joins the order, the payer, the staff who requested/approved it, the gateway
+    identifiers and the thing that was refunded (event seat, college
+    registration or pass) so a single row answers "what am I looking at?".
+    """
+    refund_rows = (
+        await db.execute(
+            select(Refund, PaymentOrder, User)
+            .join(PaymentOrder, PaymentOrder.id == Refund.order_id)
+            .join(User, User.id == PaymentOrder.user_id)
+            .where(PaymentOrder.edition_id == edition_id)
+            .order_by(Refund.created_at.desc())
+        )
+    ).all()
+    if not refund_rows:
+        return {"data": []}
+
+    order_ids = {order.id for _, order, _ in refund_rows}
+
+    # Money already committed per order (pending + processing + processed), the
+    # same definition the payments table uses, so both tables tell one story.
+    committed_rows = (
+        await db.execute(
+            select(Refund.order_id, func.coalesce(func.sum(Refund.amount_paise), 0))
+            .where(
+                Refund.order_id.in_(order_ids),
+                Refund.status.in_(["pending", "processing", "processed"]),
             )
-        ).scalars()
-    )
-    return {
-        "data": [
-            {
-                "id": str(r.id),
-                "orderId": str(r.order_id),
-                "amountPaise": r.amount_paise,
-                "reasonCode": r.reason_code,
-                "reasonNote": r.reason_note,
-                "status": r.status,
-                "gatewayRefundId": r.gateway_refund_id,
-                "createdAt": edition_service.aware(r.created_at).isoformat() if r.created_at else None,
-                "processedAt": edition_service.aware(r.processed_at).isoformat() if r.processed_at else None,
-            }
-            for r in rows
-        ]
+            .group_by(Refund.order_id)
+        )
+    ).all()
+    committed_by_order = {oid: int(amt or 0) for oid, amt in committed_rows}
+
+    # Gateway payment id (the razorpay payment the refund is raised against).
+    payment_rows = (
+        await db.execute(
+            select(PaymentTransaction.order_id, PaymentTransaction.gateway_payment_id)
+            .where(PaymentTransaction.order_id.in_(order_ids))
+            .order_by(PaymentTransaction.captured_at.desc())
+        )
+    ).all()
+    payment_by_order: dict = {}
+    for oid, gateway_payment_id in payment_rows:
+        payment_by_order.setdefault(oid, gateway_payment_id)
+
+    linked_ids = {order.linked_record_id for _, order, _ in refund_rows if order.linked_record_id}
+    college_by_id: dict = {}
+    pass_by_id: dict = {}
+    if linked_ids:
+        college_by_id = {
+            row.id: row
+            for row in (
+                await db.execute(select(CollegeRegistration).where(CollegeRegistration.id.in_(linked_ids)))
+            ).scalars()
+        }
+        pass_by_id = {
+            row.id: row
+            for row in (
+                await db.execute(select(ConventionPass).where(ConventionPass.id.in_(linked_ids)))
+            ).scalars()
+        }
+
+    # Event seats hang off the registration that points at the order.
+    event_by_order: dict = {}
+    reg_number_by_order: dict = {}
+    reg_rows = (
+        await db.execute(
+            select(Registration.order_id, Registration.registration_number, Event.title)
+            .join(Event, Event.id == Registration.event_id)
+            .where(Registration.order_id.in_(order_ids))
+        )
+    ).all()
+    for oid, reg_number, event_title in reg_rows:
+        event_by_order.setdefault(oid, event_title)
+        reg_number_by_order.setdefault(oid, reg_number)
+
+    staff_ids = {
+        uid
+        for refund, _, _ in refund_rows
+        for uid in (refund.requested_by, refund.approved_by)
+        if uid
     }
+    staff_by_id: dict = {}
+    if staff_ids:
+        staff_by_id = {
+            row.id: row for row in (await db.execute(select(User).where(User.id.in_(staff_ids)))).scalars()
+        }
+
+    def iso(value):
+        return edition_service.aware(value).isoformat() if value else None
+
+    data = []
+    for refund, order, payer in refund_rows:
+        order_amount = int(order.amount_paise or 0)
+        committed = committed_by_order.get(order.id, 0)
+        linked = order.linked_record_id
+        college = college_by_id.get(linked) if linked else None
+        pass_row = pass_by_id.get(linked) if linked else None
+
+        context_title = event_by_order.get(order.id)
+        context_note = None
+        college_registration_number = None
+        if college is not None:
+            context_title = college.category_name
+            college_registration_number = college.registration_number
+            context_note = " · ".join(
+                part
+                for part in [college.college_name, college.full_name, college.verification_status]
+                if part
+            )
+        elif pass_row is not None:
+            context_title = "Convention pass"
+            context_note = " · ".join(
+                part for part in [pass_row.status, f'{len(pass_row.lunch_days or [])} lunch day(s)'] if part
+            )
+
+        requester = staff_by_id.get(refund.requested_by) if refund.requested_by else None
+        approver = staff_by_id.get(refund.approved_by) if refund.approved_by else None
+        created_at = refund.created_at
+        age_hours = None
+        if created_at is not None and refund.status in ("pending", "processing"):
+            age_hours = max(
+                0,
+                int(
+                    (datetime.now(UTC) - edition_service.aware(created_at)).total_seconds() // 3600
+                ),
+            )
+
+        data.append(
+            {
+                "id": str(refund.id),
+                "shortId": _short_id(refund.id),
+                "orderId": str(refund.order_id),
+                "orderShortId": _short_id(refund.order_id),
+                "userId": str(payer.id),
+                "userName": payer.full_name,
+                "userEmail": payer.email,
+                "userPhone": payer.phone_e164,
+                "purpose": order.purpose,
+                "purposeLabel": REFUND_PURPOSE_LABELS.get(order.purpose, order.purpose),
+                "contextTitle": context_title,
+                "contextNote": context_note,
+                "registrationNumber": reg_number_by_order.get(order.id)
+                or college_registration_number,
+                "amountPaise": refund.amount_paise,
+                "orderAmountPaise": order_amount,
+                "orderStatus": order.status,
+                "orderRefundedPaise": committed,
+                "orderRemainingPaise": max(0, order_amount - committed),
+                "reasonCode": refund.reason_code,
+                "reasonLabel": REFUND_REASON_LABELS.get(refund.reason_code)
+                or refund.reason_code.replace("_", " "),
+                "reasonNote": refund.reason_note,
+                "status": refund.status,
+                "gatewayRefundId": refund.gateway_refund_id,
+                "gatewayOrderId": order.gateway_order_id,
+                "gatewayPaymentId": payment_by_order.get(order.id),
+                "requestedByName": requester.full_name if requester else None,
+                "requestedByEmail": requester.email if requester else None,
+                "approvedByName": approver.full_name if approver else None,
+                "approvedByEmail": approver.email if approver else None,
+                "ageHours": age_hours,
+                "canProcess": refund.status in ("pending", "failed", "processing"),
+                "createdAt": iso(refund.created_at),
+                "processedAt": iso(refund.processed_at),
+            }
+        )
+    return {"data": data}
 
 
 @router.get("/registrations")
@@ -1042,6 +1402,8 @@ async def registrations(
     # the admin can initiate a second refund for the same money.
     order_ids = list({o.id for _, _, _, o, _ in rows if o is not None})
     refund_map: dict[uuid.UUID, int] = {}
+    pending_refund_map: dict[uuid.UUID, int] = {}
+    settled_refund_map: dict[uuid.UUID, int] = {}
     reg_refunded_map: dict[uuid.UUID, int] = {}
     if order_ids:
         r_rows = (
@@ -1055,6 +1417,22 @@ async def registrations(
             )
         ).all()
         refund_map = {oid: int(amt or 0) for oid, amt in r_rows}
+        pending_rows = (
+            await db.execute(
+                select(Refund.order_id, func.count(Refund.id))
+                .where(Refund.order_id.in_(order_ids), Refund.status == "pending")
+                .group_by(Refund.order_id)
+            )
+        ).all()
+        pending_refund_map = {oid: int(count or 0) for oid, count in pending_rows}
+        settled_rows = (
+            await db.execute(
+                select(Refund.order_id, func.coalesce(func.sum(Refund.amount_paise), 0))
+                .where(Refund.order_id.in_(order_ids), Refund.status == "processed")
+                .group_by(Refund.order_id)
+            )
+        ).all()
+        settled_refund_map = {oid: int(amt or 0) for oid, amt in settled_rows}
 
         # Allocate each order's committed refund across its billable registrations
         # (preferring cancelled rows) so an active sibling on a multi-seat order
@@ -1114,6 +1492,28 @@ async def registrations(
             and not is_included
             and max_refundable > 0
         )
+        # "Cancelled" alone hid the money story: a seat removed with a refund
+        # and a seat the attendee simply dropped looked identical. The derived
+        # value lets the panel say "refunded", "refund pending" or "nothing
+        # returned" next to the cancellation instead of leaving the operator to
+        # reconcile two tables.
+        if is_included:
+            refund_status = "none"
+        elif refunded_paise >= int(r.fee_paise or 0) and int(r.fee_paise or 0) > 0:
+            # Seats are released when the refund is issued; the money can still
+            # be at the bank. Say which of the two this is.
+            settled_for_order = settled_refund_map.get(o.id, 0) if o else 0
+            refund_status = (
+                "refunded" if settled_for_order >= int(r.fee_paise or 0) else "in_flight"
+            )
+        elif refunded_paise > 0:
+            refund_status = "partial"
+        elif o is not None and pending_refund_map.get(o.id):
+            refund_status = "pending"
+        elif o is not None and o.status == "refunded":
+            refund_status = "refunded"
+        else:
+            refund_status = "none"
 
         data.append(
             {
@@ -1138,6 +1538,7 @@ async def registrations(
                 "orderStatus": o.status if o else None,
                 "orderAmountPaise": o.amount_paise if o else 0,
                 "refundedAmountPaise": refunded_paise,
+                "refundStatus": refund_status,
                 "isRefundable": is_refundable,
                 "refundableAmountPaise": max_refundable,
                 "canCancel": r.status in ("confirmed", "reserved", "pending"),
@@ -1162,7 +1563,7 @@ async def approve_event_registration(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Approve a pending event registration (for requires_approval events) and issue its ticket."""
-    from app.models.registration import Registration
+    from app.models.commerce import Registration
     from app.services.tickets import issue_for_registration
     from app.core.cache import cache_delete_pattern
     from app.services.audit import record
@@ -1229,6 +1630,13 @@ async def force_cancel_registration(
     reg.cancelled_by = "admin"
     reg.cancellation_reason = payload.reason or "Removed from event by administration"
     await revoke_for_registration(db, reg.id)
+    # Drop any attendance record so the cancelled attendee is removed from the
+    # roster and day counters (a no-op when they never checked in).
+    from app.services.passes import drop_attendance
+
+    await drop_attendance(
+        db, user_id=reg.user_id, edition_id=reg.edition_id, event_id=reg.event_id
+    )
     if reg.team_id is not None:
         from app.services.teams import on_team_registration_cancelled
         await on_team_registration_cancelled(db, reg)
@@ -1258,6 +1666,14 @@ async def force_cancel_registration(
                 )
             )
 
+    # An unpaid (created) order must not dangle after the seat is gone, or a
+    # late payment could revive a cancelled booking. The shared helper only
+    # expires it when no other live seat still references it (the paid path
+    # below handles refunding real money).
+    await payment_service.expire_order_if_unshared(
+        db, reg.order_id, exclude_registration_id=reg.id
+    )
+
     refund_data = None
     if payload.issue_refund:
         if reg.kind == "included" or reg.fee_paise == 0:
@@ -1280,31 +1696,16 @@ async def force_cancel_registration(
             .scalars()
             .one()
         ) or 0
-        sibling_regs = list(
-            (
-                await db.execute(
-                    select(Registration)
-                    .where(Registration.order_id == order.id, Registration.fee_paise > 0)
-                    .order_by(Registration.created_at.asc())
-                )
-            ).scalars()
+        # How much of *this seat* has already gone back is unknowable: refunds
+        # are recorded against the order, not the registration. Guessing an
+        # allocation by creation order (the old code) could hand a seat a slice
+        # of its sibling's refund and then refuse money that was still owed.
+        # The order-level remaining is the honest ceiling; capping it at this
+        # seat's fee stops one seat from draining a sibling's money.
+        order_remaining = max(
+            0, payment_service.refundable_basis(order) - int(already_refunded)
         )
-        reg_already = 0
-        if already_refunded > 0:
-            targets = [sr for sr in sibling_regs if sr.status == "cancelled" and sr.id != reg.id] or sibling_regs
-            rem = int(already_refunded)
-            for sr in targets:
-                if rem <= 0:
-                    break
-                cap = int(sr.fee_paise or 0)
-                if cap <= 0:
-                    continue
-                slice_amt = min(cap, rem)
-                if sr.id == reg.id:
-                    reg_already = slice_amt
-                rem -= slice_amt
-        order_remaining = max(0, order.amount_paise - int(already_refunded))
-        max_refundable = min(max(0, reg.fee_paise - reg_already), order_remaining)
+        max_refundable = min(max(0, int(reg.fee_paise or 0)), order_remaining)
 
         amount_paise = (
             payload.refund_amount_paise
@@ -1318,15 +1719,31 @@ async def force_cancel_registration(
         if amount_paise <= 0:
             raise ValidationFailed("Refund amount must be greater than zero.")
 
-        rf = await payment_service.refund_order(
-            db,
-            order,
-            amount_paise,
+        # Force-cancel only *records* the refund request, whatever amount the
+        # operator typed. Money leaves through one door only: the finance desk
+        # approves the queued row in the Refunds section, which is the only
+        # place that calls the payment gateway. Cancelling an event, rejecting a
+        # pass and an attendee's own cancellation all behave the same way, so a
+        # mis-typed amount can never be money that already left.
+        rf = Refund(
+            order_id=order.id,
+            amount_paise=amount_paise,
             reason_code="admin_force_cancel",
-            reason_note=payload.refund_reason_note or payload.reason,
-            requested_by_id=ctx.user.id,
+            reason_note=(
+                payload.refund_reason_note
+                or payload.reason
+                or "Event registration force-cancelled by admin"
+            )[:500],
+            status="pending",
+            requested_by=ctx.user.id,
         )
-        refund_data = {"refundId": str(rf.id), "amountPaise": rf.amount_paise}
+        db.add(rf)
+        await db.flush()
+        refund_data = {
+            "refundId": str(rf.id),
+            "amountPaise": rf.amount_paise,
+            "status": rf.status,
+        }
 
     # Notify the participant about the admin cancellation and refund outcome.
     from app.models.commerce import EmailOutbox
@@ -1340,7 +1757,10 @@ async def force_cancel_registration(
                 if refund_data["amountPaise"] >= int(reg.fee_paise or 0)
                 else "partial"
             )
-            refund_line = f"A {kind_label} refund of INR {amt_inr:.2f} has been initiated to your original payment method."
+            refund_line = (
+                f"A {kind_label} refund of INR {amt_inr:.2f} has been requested to your "
+                "original payment method and is queued for finance approval."
+            )
         else:
             refund_line = "No refund was issued for this cancellation."
         event_title = event.title if event else "your event"
@@ -1442,25 +1862,17 @@ async def refund_registration(
             )
         ).scalars()
     )
-    reg_settled = 0
-    if settled_or_processing > 0:
-        targets = [sr for sr in sibling_regs if sr.status == "cancelled"] or sibling_regs
-        rem = int(settled_or_processing)
-        for sr in targets:
-            if rem <= 0:
-                break
-            cap = int(sr.fee_paise or 0)
-            if cap <= 0:
-                continue
-            slice_amt = min(cap, rem)
-            if sr.id == reg.id:
-                reg_settled = slice_amt
-            rem -= slice_amt
-
-    reg_fee_remaining = max(0, int(reg.fee_paise or 0) - reg_settled)
-    # Allow settling an existing pending placeholder on this order, but never
-    # exceed what remains un-settled on the order minus other pending rows.
-    max_order_available = max(0, int(order.amount_paise) - int(settled_or_processing))
+    live_siblings = [
+        sr for sr in sibling_regs if sr.status in ("confirmed", "reserved", "pending")
+    ]
+    # Refunds live on the order, not the registration, so the panel cannot
+    # know which sibling seat a past refund belonged to. Capping by this seat's
+    # fee and the order's un-refunded balance keeps the money conserved without
+    # guessing an allocation that could wrongly refuse what is still owed.
+    reg_fee_remaining = max(0, int(reg.fee_paise or 0))
+    max_order_available = max(
+        0, payment_service.refundable_basis(order) - int(settled_or_processing)
+    )
     max_refundable = min(reg_fee_remaining, max_order_available)
     if max_refundable <= 0:
         raise ValidationFailed("This registration has already been fully refunded.")
@@ -1475,6 +1887,18 @@ async def refund_registration(
     if amount_paise > reg_fee_remaining:
         raise ValidationFailed(
             f"Refund amount (INR {amount_paise/100:.2f}) exceeds the remaining refundable fee (INR {reg_fee_remaining/100:.2f})."
+        )
+    # Refunding the whole fee while the seat is still live returns the money and
+    # leaves the attendee holding the seat for free. Partial goodwill refunds
+    # stay allowed; a full one waits until the seat is actually cancelled.
+    if amount_paise >= reg_fee_remaining and reg.status in (
+        "confirmed",
+        "reserved",
+        "pending",
+    ):
+        raise Conflict(
+            "This seat is still active. Cancel the registration first, then refund its fee.",
+            code="REGISTRATION_STILL_LIVE",
         )
 
     matching_pending = next((rf for rf in pending_rows if int(rf.amount_paise or 0) == amount_paise), None)
@@ -1497,6 +1921,9 @@ async def refund_registration(
         reason_code="admin_event_refund",
         reason_note=payload.reason_note or "Registration refund issued by admin",
         requested_by_id=ctx.user.id,
+        # The desk's refund button queues a request only. Money moves when
+        # finance approves that request in the Refunds section.
+        execute=False,
     )
     await record(
         db,
@@ -1519,6 +1946,8 @@ async def refund_registration(
             "amountPaise": rf.amount_paise,
             "status": rf.status,
             "remainingRefundablePaise": max(0, order_remaining - amount_paise),
+            "liveSeatsOnOrder": len(live_siblings),
+            "orderStatus": order.status,
         }
     }
 
@@ -2053,13 +2482,16 @@ async def mark_manual_attendance(
     )
     # Two staff marking the same person at the same moment both miss the check
     # above; the unique constraint then raised a 500 instead of "duplicate".
-    # The savepoint keeps the surrounding transaction usable.
+    # A rolled-back savepoint expires every loaded object, so everything the
+    # fallback prints is copied out first (reading user.full_name afterwards
+    # raised MissingGreenlet). The row added inside the savepoint is already
+    # detached by the rollback, so it must not be expunged again.
+    participant_name = user.full_name
     try:
         async with db.begin_nested():
             db.add(rec)
             await db.flush()
     except IntegrityError:
-        db.expunge(rec)
         existing = await _attendance_for(
             db, edition_id, payload.user_id, payload.event_id, day
         )
@@ -2069,7 +2501,7 @@ async def mark_manual_attendance(
             "data": {
                 "id": str(existing.id),
                 "result": "duplicate",
-                "participantName": user.full_name,
+                "participantName": participant_name,
                 "checkedInAt": edition_service.aware(existing.checked_in_at).isoformat(),
                 "message": "Already marked present for this day.",
             }
@@ -2166,6 +2598,13 @@ async def _admit_custom_credential(
                 "This registration has not been paid or has been cancelled. Entry denied.",
                 code="PASS_NOT_ACTIVE",
             )
+        from app.services import college_registrations as registration_service
+
+        if await registration_service.refund_in_flight(db, reg):
+            raise Conflict(
+                "A refund for this registration is in progress. Entry denied until it is complete.",
+                code="REFUND_IN_FLIGHT",
+            )
         user = await db.get(User, reg.user_id)
         if user is not None and user.status == "suspended":
             raise Conflict(
@@ -2254,6 +2693,12 @@ async def checkin(
             )
         )
     ).scalar_one_or_none()
+    if col_reg is not None and await registration_service.refund_in_flight(db, col_reg):
+        # The money is being handed back for this pass. The seat is not a seat.
+        raise Conflict(
+            "A refund for this participant is in progress. Entry denied until it is complete.",
+            code="REFUND_IN_FLIGHT",
+        )
     if col_reg is not None and col_reg.category_change_status == "awaiting_payment":
         raise Conflict(
             "This participant has an unpaid category upgrade balance. "
@@ -2269,6 +2714,11 @@ async def checkin(
         registration = await db.get(Registration, ticket.registration_id)
         if registration is None or registration.status not in ("confirmed", "reserved"):
             raise Conflict("This registration is no longer valid.")
+        if await payment_service.refund_in_flight_for_order(db, registration.order_id):
+            raise Conflict(
+                "A refund for this seat is in progress. Entry denied until it is complete.",
+                code="REFUND_IN_FLIGHT",
+            )
         if event_id and event_id != registration.event_id:
             raise Conflict("This ticket belongs to a different event.")
         event_id = registration.event_id
@@ -2360,13 +2810,14 @@ async def checkin(
     )
     # Two scanners on the same ticket used to race between the SELECT above and
     # this INSERT: the loser raised a unique violation and the desk saw a 500.
-    # The savepoint turns that race into the "already checked in" answer.
+    # The savepoint turns that race into the "already checked in" answer; the
+    # name is copied out first because the rollback expires every loaded object.
+    participant_name = user.full_name if user else "Participant"
     try:
         async with db.begin_nested():
             db.add(rec)
             await db.flush()
     except IntegrityError:
-        db.expunge(rec)
         existing_row = await _attendance_for(
             db, edition_id, ticket.user_id, event_id, day, scope=scan_scope
         )
@@ -2381,7 +2832,7 @@ async def checkin(
             "data": {
                 "result": "duplicate",
                 "scope": scan_scope,
-                "participantName": user.full_name if user else "Participant",
+                "participantName": participant_name,
                 "checkedInAt": edition_service.aware(existing_row.checked_in_at).isoformat(),
                 "message": dup_msg,
                 "team": team_info,
@@ -2576,7 +3027,8 @@ async def db_playground_seed(
             user_id=target_user.id,
             edition_id=edition_id,
             policy=policy,
-            price_paise=policy.pass_price_paise,
+            # The charged price lives on the registration category, not the policy.
+            price_paise=0,
         )
         pass_ticket = await issue_for_pass(db, pass_obj)
         results["pass"] = {
@@ -2751,13 +3203,10 @@ async def list_teams(
             ).all()
         )
         order_ids = [row.order_id for row in seat_rows if row.order_id is not None]
-        team_order_ids = [t.order_id for t, _, _ in rows if t.order_id is not None]
-        if order_ids or team_order_ids:
+        if order_ids:
             for order in (
                 await db.execute(
-                    select(PaymentOrder).where(
-                        PaymentOrder.id.in_(order_ids + team_order_ids)
-                    )
+                    select(PaymentOrder).where(PaymentOrder.id.in_(order_ids))
                 )
             ).scalars():
                 order_status[order.id] = order.status
@@ -2781,13 +3230,11 @@ async def list_teams(
             for member in members:
                 member["seatStatus"] = seat_status.get((team_id, member["userId"]))
 
-    from app.services.teams import team_fee_basis, team_seat_price
+    from app.services.teams import team_seat_price
 
     policy = await edition_service.current_policy(db, edition_id)
 
     def _payment_status(team: Team) -> str:
-        if team.order_id is not None:
-            return "paid" if order_status.get(team.order_id) == "paid" else "pending"
         seats = seats_by_team.get(team.id, [])
         if not seats:
             return "none"
@@ -2809,7 +3256,6 @@ async def list_teams(
                 "inviteCode": t.invite_code,
                 "maxSize": e.team_max_size,
                 "minSize": e.team_min_size,
-                "feeBasis": team_fee_basis(e, policy),
                 "feePaise": team_seat_price(e, policy),
                 "paymentStatus": _payment_status(t),
                 "seats": seats_by_team.get(t.id, []),

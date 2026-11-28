@@ -246,6 +246,9 @@ async def for_registration(
 
 async def _flush_claiming_code(db: AsyncSession, credential: CustomCredential) -> None:
     """Insert/flush, turning a duplicate printed ID into a clear conflict."""
+    # Copied out before the savepoint: its rollback expires every object, so
+    # reading credential.code in the handler raised MissingGreenlet.
+    claimed_code = credential.code
     try:
         async with db.begin_nested():
             db.add(credential)
@@ -255,7 +258,7 @@ async def _flush_claiming_code(db: AsyncSession, credential: CustomCredential) -
         if credential in db:
             db.expunge(credential)
         raise Conflict(
-            f"Credential ID {credential.code} is already used in this edition. "
+            f"Credential ID {claimed_code} is already used in this edition. "
             "Pick another ID or leave the field blank to generate one.",
             code="CREDENTIAL_CODE_TAKEN",
         ) from exc
@@ -332,12 +335,15 @@ async def create(
         issued_by=actor_id,
         updated_by=actor_id,
     )
+    # A savepoint rollback expires every object, so the retry key is captured
+    # while ``registration`` is still loaded.
+    registration_id = registration.id if registration is not None else None
     try:
         await _flush_claiming_code(db, credential)
     except Conflict:
         # A concurrent save of the same attendee won the insert; reopen it.
-        if registration is not None:
-            existing = await for_registration(db, edition_id, registration.id)
+        if registration_id is not None:
+            existing = await for_registration(db, edition_id, registration_id)
             if existing is not None:
                 return existing
         raise
@@ -387,16 +393,19 @@ async def update(
     if "design" in data:
         credential.design = clean_design(data.get("design"))
     credential.updated_by = actor_id
+    claimed_code = credential.code
     try:
         async with db.begin_nested():
             await db.flush()
     except IntegrityError as exc:
-        # The savepoint rolled the row back; drop the in-memory mutation too so
-        # the next commit cannot retry it.
+        # The savepoint rolled the row back; drop the in-memory mutation so the
+        # next commit cannot retry it. ``expire`` would leave the instance
+        # expired in the identity map and the next attribute read on the async
+        # engine raises MissingGreenlet, so it is evicted instead.
         if credential in db:
-            db.expire(credential)
+            db.expunge(credential)
         raise Conflict(
-            f"Credential ID {credential.code} is already used in this edition.",
+            f"Credential ID {claimed_code} is already used in this edition.",
             code="CREDENTIAL_CODE_TAKEN",
         ) from exc
     return credential

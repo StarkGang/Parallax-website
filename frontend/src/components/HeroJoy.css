@@ -1,0 +1,68 @@
+/* ==========================================================================
+   HERO JOY — gsap.com-style gradient shape cast
+   Positioned around the oversized title; every shape drifts on its own loop.
+   ========================================================================== */
+
+.joy-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.joy-shape {
+  position: absolute;
+  overflow: visible;
+  will-change: transform;
+}
+
+.joy-flower {
+  top: 5%;
+  left: 3%;
+  width: clamp(120px, 14vw, 210px);
+}
+
+.joy-asterisk {
+  top: 14%;
+  right: 24%;
+  width: clamp(64px, 7.5vw, 124px);
+}
+
+.joy-bolt {
+  top: 44%;
+  right: 6%;
+  width: clamp(42px, 4.6vw, 74px);
+}
+
+.joy-coil {
+  bottom: 3%;
+  right: 18%;
+  width: clamp(120px, 15vw, 230px);
+}
+
+@media (max-width: 767px) {
+  .joy-flower {
+    top: 3%;
+    left: -6%;
+    width: 110px;
+  }
+
+  .joy-asterisk {
+    top: 10%;
+    right: 6%;
+    width: 58px;
+  }
+
+  .joy-bolt {
+    top: 52%;
+    right: 4%;
+    width: 36px;
+  }
+
+  .joy-coil {
+    bottom: 2%;
+    right: -8%;
+    width: 120px;
+  }
+}

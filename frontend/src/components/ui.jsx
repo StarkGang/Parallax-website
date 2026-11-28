@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useRef, useState } from 'react';
+import { Component, forwardRef, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Alert,
@@ -20,6 +20,7 @@ import {
 } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { AlertTriangle, Inbox, X } from 'lucide-react';
+import { gsap, prefersReducedMotion } from '../lib/motion.js';
 import { ErrorPage } from './StatePages.jsx';
 
 /** Pull a human message out of an API error, never surfacing raw JSON. */
@@ -59,6 +60,25 @@ export function Eyebrow({ children, className = '' }) {
 
 const PARALLAX_DEPTH_BG = `${import.meta.env.BASE_URL}images/parallax-depth-bg.webp`;
 const PARALLAX_MARK = `${import.meta.env.BASE_URL}images/parallax-vector.svg`;
+
+/**
+ * The gsap.com button arrow — their exact `button__icon--arrow-right` glyph
+ * from the design system, used in place of the lucide arrow on CTAs.
+ */
+export function GsapArrowIcon({ size = 14, className = '' }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="m14.074 5.086-1.078 1.078 5.086 5.086H3.035v1.5h15.047l-5.086 5.086 1.078 1.078 6.375-6.375.516-.539-.516-.54-6.375-6.374Z" />
+    </svg>
+  );
+}
 
 export function PageTitle({ kicker, title, desc, aside }) {
   return (
@@ -659,6 +679,17 @@ export class AppErrorBoundary extends Component {
     console.error('Page render error:', error, errorInfo);
   }
 
+  componentDidUpdate(prevProps) {
+    // A navigation (or an explicit refresh) clears a rendered error so the next
+    // page mounts cleanly. This is why the boundary is keyed by `resetKey`
+    // rather than `key`: changing `key` would unmount the whole subtree —
+    // including the persistent portal shell — on every tab switch, which is
+    // exactly the jank we are removing.
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.reset();
+    }
+  }
+
   reset() {
     // A stale cached payload is the usual cause; drop it and render again.
     clearAsyncCache();
@@ -672,8 +703,40 @@ export class AppErrorBoundary extends Component {
 }
 
 /**
- * Material dialog shell. Keeps the `.sheet` / `.sheet-body` hooks because the
- * ticket and ID-card print styles target them.
+ * Pass-through MUI transition. MUI's stock Fade writes inline opacity on a
+ * timer and would fight the GSAP choreography for a painted frame; this
+ * satisfies MUI's transition contract (onEnter / onExited) without touching
+ * styles, so GSAP stays the single style writer. The display:contents wrapper
+ * keeps the dialog's flex layout untouched.
+ */
+const GsapTransition = forwardRef(function GsapTransition(
+  { children, in: inProp, onEnter, onExited, appear, timeout, ...rest },
+  ref,
+) {
+  useEffect(() => {
+    if (inProp) onEnter?.(ref?.current ?? null, true);
+    else onExited?.();
+    // The dialog unmounts through this branch only after the GSAP exit has
+    // already played, so an instant onExited is exactly right.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inProp]);
+  return (
+    <div ref={ref} style={{ display: 'contents' }} {...rest}>
+      {children}
+    </div>
+  );
+});
+
+/**
+ * Material dialog shell with GSAP-choreographed open/close. Keeps the
+ * `.sheet` / `.sheet-body` hooks because the ticket and ID-card print styles
+ * target them.
+ *
+ * MUI's stock Fade is replaced by a three-layer entrance — backdrop breathes
+ * in, the panel rises and settles, the body content follows with a stagger —
+ * and a mirrored exit that plays out fully before React unmounts the tree.
+ * MUI keeps ownership of focus trap, ESC/backdrop close and scroll lock; GSAP
+ * only ever touches transform / opacity.
  */
 export function Sheet({
   open,
@@ -684,25 +747,191 @@ export function Sheet({
   eyebrow = 'ADMIN ACTION',
   message = null,
 }) {
+  // Mount lifecycle owns the animation: `open` flips `mounted` on, the exit
+  // tween flips it off, so the panel can glide out before React unmounts it.
+  const [mounted, setMounted] = useState(Boolean(open));
+  const rootRef = useRef(null);
+  const closingRef = useRef(false);
+  // Remembered node list: after an unmount the ref detaches and querySelector
+  // can no longer find the dialog, so cleanup kills tweens from this list
+  // instead — no orphaned tweens left rendering on detached nodes.
+  const nodesRef = useRef([]);
+  // Mirrors the `open` prop so async tween callbacks (which close over stale
+  // render values) always see the user's latest intent.
+  const openRef = useRef(Boolean(open));
+  openRef.current = Boolean(open);
+
+  const parts = () => {
+    const root = rootRef.current;
+    if (!root) return null;
+    const backdrop = root.querySelector('.MuiBackdrop-root');
+    const paper = root.querySelector('.MuiPaper-root');
+    const body = paper?.querySelector('.sheet-body');
+    const content = body ? [...body.children] : [];
+    return { root, backdrop, paper, content };
+  };
+
+  const trackNodes = () => {
+    const p = parts();
+    if (!p) return null;
+    nodesRef.current = [p.backdrop, p.paper, ...p.content].filter(Boolean);
+    return p;
+  };
+
+  const playEnter = () => {
+    if (prefersReducedMotion()) return;
+    const p = trackNodes();
+    // The dialog renders through a portal — if the nodes are not in the
+    // document yet there is nothing to choreograph (the effect retries via
+    // the rAF deferral below).
+    if (!p?.paper) return;
+    const { backdrop, paper, content } = p;
+    // Layer promotion for the duration of the choreography only.
+    gsap.set([backdrop, paper].filter(Boolean), { willChange: 'transform,opacity' });
+    if (backdrop) {
+      gsap.fromTo(
+        backdrop,
+        { autoAlpha: 0 },
+        { autoAlpha: 1, duration: 0.35, ease: 'px-out', overwrite: 'auto' },
+      );
+    }
+    gsap.fromTo(
+      paper,
+      { y: 28, scale: 0.97, autoAlpha: 0 },
+      {
+        y: 0,
+        scale: 1,
+        autoAlpha: 1,
+        duration: 0.45,
+        ease: 'px-out',
+        overwrite: 'auto',
+        force3D: true,
+        onComplete: () => gsap.set(paper, { willChange: 'auto' }),
+      },
+    );
+    if (content.length) {
+      gsap.fromTo(
+        content,
+        { y: 10, autoAlpha: 0 },
+        {
+          y: 0,
+          autoAlpha: 1,
+          duration: 0.4,
+          ease: 'px-out',
+          stagger: 0.04,
+          delay: 0.08,
+          overwrite: 'auto',
+          clearProps: 'transform,opacity,visibility',
+        },
+      );
+    }
+  };
+
+  const killTransitions = () => {
+    nodesRef.current.forEach((el) => gsap.killTweensOf(el));
+    nodesRef.current = [];
+    const p = parts();
+    if (p) [p.backdrop, p.paper, ...p.content].forEach((el) => el && gsap.killTweensOf(el));
+  };
+
+  // Lenis stays stopped for the whole visible life of the dialog (entrance,
+  // exit, all of it) so the page behind never scrolls mid-animation.
   useEffect(() => {
-    if (!open) return undefined;
-    // Lenis drives the page scroll, so stop it while the dialog owns the screen.
+    if (!mounted) return undefined;
     if (window.__lenis) window.__lenis.stop();
     return () => {
       if (window.__lenis) window.__lenis.start();
     };
+  }, [mounted]);
+
+  useEffect(() => {
+    if (open) {
+      // Re-open while an exit is still playing: stop the exit, replay the
+      // entrance from wherever the panel currently sits.
+      if (mounted && closingRef.current) {
+        closingRef.current = false;
+        killTransitions();
+        playEnter();
+      } else {
+        setMounted(true);
+      }
+      return;
+    }
+    if (!mounted || closingRef.current) return;
+    const p = parts();
+    if (!p || !p.paper || prefersReducedMotion()) {
+      setMounted(false);
+      return;
+    }
+    closingRef.current = true;
+    trackNodes();
+    if (p.backdrop) {
+      gsap.set(p.backdrop, { willChange: 'opacity' });
+      gsap.to(p.backdrop, {
+        autoAlpha: 0,
+        duration: 0.22,
+        ease: 'power2.in',
+        overwrite: 'auto',
+        onComplete: () => gsap.set(p.backdrop, { willChange: 'auto' }),
+      });
+    }
+    // Exit animates ONLY the panel — the body content rides along inside it.
+    // Per-child tweens on a heavy sheet (receipt tables, the ID card) churn
+    // compositor layers and read as jank, not polish.
+    gsap.set(p.paper, { willChange: 'transform,opacity' });
+    gsap.to(p.paper, {
+      y: 18,
+      scale: 0.975,
+      autoAlpha: 0,
+      duration: 0.22,
+      ease: 'px-brake',
+      overwrite: 'auto',
+      force3D: true,
+      onComplete: () => {
+        gsap.set(p.paper, { willChange: 'auto' });
+        closingRef.current = false;
+        if (!openRef.current) {
+          setMounted(false);
+        } else {
+          // Re-opened while the exit was finishing: settle back in instead of
+          // unmounting a dialog the user just asked for.
+          playEnter();
+        }
+      },
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // Entrance plays one frame after the dialog mounts — a requestAnimationFrame
+  // guarantees the portal nodes are in the document before GSAP touches them
+  // (a layout effect can beat the portal commit). Cleanup kills any in-flight
+  // tweens so unmounting mid-animation never leaves orphans on the ticker.
+  useEffect(() => {
+    if (!mounted) return undefined;
+    const raf = requestAnimationFrame(() => playEnter());
+    return () => {
+      cancelAnimationFrame(raf);
+      killTransitions();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mounted]);
 
   return (
     <Dialog
-      open={Boolean(open)}
+      ref={rootRef}
+      open={mounted}
       onClose={onClose}
       fullWidth
       maxWidth={false}
       aria-label={title}
+      slots={{ transition: GsapTransition }}
       slotProps={{
         backdrop: {
-          sx: { backgroundColor: 'rgba(3, 6, 12, 0.66)', backdropFilter: 'blur(6px)' },
+          // NOTE: styles/inner-pages.css kills backdrop-filter site-wide
+          // (`* { backdrop-filter: none !important }`) for 60fps scroll, so
+          // this reads as a translucent veil, not a blur — on every device.
+          sx: { backgroundColor: 'rgba(3, 6, 12, 0.66)' },
+          slots: { transition: GsapTransition },
         },
         paper: {
           className: `sheet ${wide ? 'is-wide' : ''}`.trim(),

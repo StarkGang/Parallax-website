@@ -1921,33 +1921,392 @@ section[id],
   padding-inline: clamp(20px, 2.4vw, 48px);
 }
 
-/* Band 1: Unboxed editorial heading + counter row */
-.px-about-intro-band {
+/* Band 1: pinned four-beat manifesto — dates, programme, campus, numbers */
+.px-manifesto {
   position: relative;
   z-index: 1;
-  padding: clamp(48px, 6vw, 84px) 0 clamp(36px, 4.5vw, 56px);
-  background: transparent;
 }
 
-.px-about-intro-head h2 {
-  margin: 0 0 16px;
+.px-manifesto__pin {
+  position: relative;
+  height: 100svh;
+  overflow: hidden;
+}
+
+.px-manifesto__rail {
+  display: flex;
+  width: 500%;
+  height: 100%;
+  will-change: transform;
+}
+
+.px-manifesto__beat {
+  flex: 0 0 20%;
+  position: relative;
+  display: grid;
+  /* A centred content group instead of two columns pinned to the edges: on a
+     wide screen this keeps a single readable block with no dead middle. */
+  grid-template-columns: minmax(0, 640px) minmax(0, 400px);
+  justify-content: center;
+  /* Vertically centred: the copy and the stat split the viewport so no
+     half of the beat reads as a void. */
+  align-content: center;
+  align-items: center;
+  gap: clamp(20px, 4vw, 80px);
+  padding: clamp(24px, 5vh, 64px) clamp(20px, 4vw, 64px) clamp(44px, 7vh, 80px);
+  overflow: hidden;
+}
+
+/* Giant hairline index digit: fills the beat's open field with an editorial
+   layer so no scroll position ever reads as blank space. */
+.px-manifesto__ghost {
+  position: absolute;
+  right: clamp(-20px, 1vw, 40px);
+  top: 54%;
+  z-index: 0;
+  transform: translateY(-50%);
   font-family: var(--display);
-  font-size: clamp(30px, 3.8vw, 56px);
-  font-weight: 500;
-  line-height: 1.04;
-  letter-spacing: -0.02em;
+  font-size: clamp(200px, 38vh, 460px);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.05em;
+  color: transparent;
+  -webkit-text-stroke: 1.5px rgba(226, 232, 240, 0.09);
+  pointer-events: none;
+  user-select: none;
+}
+
+.px-manifesto__copy-col {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  min-width: 0;
+}
+
+/* The pill is a label, not a bar: never let the flex column stretch it. */
+/* Supporting sentence + fact chips: anchor the beat's lower half so no
+   scroll position reads as a blank band. */
+/* Floating decos: small brand shapes drifting in each beat's empty field
+   (TTM's .decos pattern), spinning slowly with scroll velocity. */
+.px-manifesto__decos {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.px-manifesto__deco {
+  position: absolute;
+  opacity: 0.55;
+  animation: px-deco-float var(--d, 9s) ease-in-out var(--dl, 0s) infinite;
+  will-change: transform;
+}
+
+@keyframes px-deco-float {
+  0%,
+  100% {
+    transform: translate(0, 3%) rotate(0deg);
+  }
+  25% {
+    transform: translate(-6%, -4%) rotate(-6deg);
+  }
+  50% {
+    transform: translate(2%, -7%) rotate(2deg);
+  }
+  75% {
+    transform: translate(6%, 2%) rotate(7deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .px-manifesto__deco {
+    animation: none;
+  }
+}
+
+/* GSAP-style brace eyebrow: { 01 / Dates } — their exact brace glyph,
+   flanking a mono label. Replaces the sticker pills. */
+.px-manifesto__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55em;
+  margin-bottom: clamp(14px, 1.6vw, 26px);
+  color: #fffce1;
+}
+
+.px-manifesto__brace {
+  height: clamp(26px, 2.6vw, 50px);
+  width: auto;
+  flex: none;
+  opacity: 0.9;
+}
+
+.px-manifesto__brace.is-close {
+  transform: scaleX(-1);
+}
+
+.px-manifesto__eyebrow-label {
+  font: 700 clamp(12px, 1vw, 15px)/1.2 var(--mono, monospace);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #fffce1;
+  white-space: nowrap;
+}
+
+.px-manifesto__note {
+  margin: 14px 0 0;
+  max-width: 46ch;
+  font-size: clamp(13.5px, 1.05vw, 16px);
+  line-height: 1.65;
+  color: rgba(203, 213, 225, 0.72);
+}
+
+.px-manifesto__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 22px;
+}
+
+.px-manifesto__meta span {
+  padding: 7px 13px;
+  border: 1px solid rgba(226, 232, 240, 0.14);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+  font: 600 11px/1 var(--mono, monospace);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(226, 232, 240, 0.78);
+}
+
+.px-manifesto__title {
+  margin: 20px 0 16px;
+  font-family: var(--display);
+  font-size: clamp(46px, max(6.6vw, 10vh), 150px);
+  font-weight: 600;
+  line-height: 0.86;
+  letter-spacing: -0.045em;
   text-transform: uppercase;
   color: #f8fafc;
-  max-width: 24ch;
 }
 
-.px-about-intro-head p {
+.px-manifesto__line {
+  display: block;
+  overflow: hidden;
+  padding-bottom: 0.04em;
+}
+
+.px-manifesto__line-inner {
+  display: block;
+  will-change: transform;
+}
+
+.px-manifesto__title em {
+  font-style: normal;
+  color: #f59e0b;
+}
+
+.px-manifesto__title .is-key {
+  position: relative;
+  z-index: 0;
+}
+
+/* Marker wash: GSAP only wipes the clip-path, so the heading text is never
+   rewritten and the final colour stays contrast-safe. */
+.px-manifesto__mark {
+  position: absolute;
+  inset: 0.02em -0.09em -0.04em;
+  z-index: -1;
+  border-radius: 3px;
+  background: rgba(245, 158, 11, 0.22);
+  pointer-events: none;
+}
+
+.px-manifesto__copy {
+  max-width: 40ch;
   margin: 0;
-  font-size: clamp(15px, 1.25vw, 18px);
-  font-weight: 300;
-  line-height: 1.65;
+  color: #c7d3e4;
+  font-size: clamp(15px, 1.25vw, 20px);
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+/* Right column: the number is the design element, with one shape accent above
+   it. Nothing here is absolutely positioned, so nothing can bleed out of a
+   beat and get cut off. */
+.px-manifesto__art {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: clamp(4px, 1.2vh, 18px);
+  width: 100%;
+  min-width: 0;
+  pointer-events: none;
+}
+
+/* Shared gradients and shape paths live in one hidden sprite. */
+.px-manifesto__sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.px-manifesto__art-inner {
+  width: clamp(150px, 19vw, 290px);
+  display: flex;
+  justify-content: flex-end;
+  will-change: transform;
+}
+
+.px-manifesto__art-inner.is-wide {
+  width: clamp(200px, 28vw, 390px);
+}
+
+.px-manifesto__art svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.px-manifesto__stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  margin: 0;
+  text-align: right;
+}
+
+.px-manifesto__art .px-manifesto__stat b {
+  display: block;
+  font-size: clamp(88px, 15vw, 232px);
+  line-height: 0.82;
+  letter-spacing: -0.05em;
+}
+
+.px-manifesto__art .px-manifesto__stat b.is-clock {
+  font-size: clamp(26px, 3.6vw, 54px);
+  letter-spacing: 0.02em;
+}
+
+.px-manifesto__art .px-manifesto__stat > span {
+  margin: 0;
+  font: 600 12px/1.4 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
   color: #94a3b8;
-  max-width: 62ch;
+}
+
+.px-manifesto__meter {
+  position: absolute;
+  left: clamp(20px, 6vw, 96px);
+  right: clamp(20px, 6vw, 96px);
+  bottom: 26px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  pointer-events: none;
+}
+
+.px-manifesto__meter-total {
+  font: 700 10.5px/1 var(--mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(226, 232, 240, 0.4);
+}
+
+.px-manifesto__meter-line {
+  flex: 1;
+  height: 1px;
+  background: rgba(226, 232, 240, 0.14);
+}
+
+.px-manifesto__meter-line i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: #f59e0b;
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+
+@media (max-width: 767px) {
+  .px-manifesto {
+    overflow-x: clip;
+  }
+
+  .px-manifesto__pin {
+    height: auto;
+    overflow: visible;
+  }
+
+  .px-manifesto__rail {
+    display: block;
+    width: auto;
+    height: auto;
+  }
+
+  .px-manifesto__beat {
+    grid-template-columns: minmax(0, 1fr);
+    justify-content: stretch;
+    gap: 10px;
+    padding: 52px 20px 24px;
+    overflow: visible;
+  }
+
+  .px-manifesto__beat + .px-manifesto__beat {
+    margin-top: 28px;
+  }
+
+  .px-manifesto__copy-col {
+    justify-content: flex-start;
+    max-width: 100%;
+  }
+
+  .px-manifesto__title {
+    margin: 16px 0 12px;
+    padding: 0;
+    font-size: clamp(42px, 15vw, 72px);
+  }
+
+  .px-manifesto__art {
+    align-items: flex-start;
+    gap: 10px;
+    margin-top: 20px;
+  }
+
+  .px-manifesto__art-inner {
+    width: clamp(84px, 24vw, 132px);
+  }
+
+  .px-manifesto__art-inner.is-wide {
+    width: clamp(150px, 46vw, 240px);
+  }
+
+  .px-manifesto__stat {
+    align-items: flex-start;
+    text-align: left;
+  }
+
+  .px-manifesto__art .px-manifesto__stat b {
+    font-size: clamp(76px, 24vw, 132px);
+  }
+
+  .px-manifesto__art .px-manifesto__stat b.is-clock {
+    font-size: clamp(22px, 7vw, 34px);
+  }
+
+  .px-manifesto__meter {
+    display: none;
+  }
 }
 
 .px-about-counter-row {
@@ -1980,6 +2339,78 @@ section[id],
   font-size: 13px;
   font-weight: 400;
   color: #94a3b8;
+}
+
+/* Odometer: React renders the digit columns, GSAP only moves the strip.
+   Scoped to the counter so the generic label rule above never reaches the
+   digits (it is `.px-about-counter-item span`, which matches every span). */
+.px-about-counter-item .odo {
+  display: inline-flex;
+  align-items: flex-start;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Generic span rules in this file add padding/margins that would offset the
+   digit rows inside their window. The odometer owns its box completely. */
+.px-about-counter-item .odo,
+.px-about-counter-item .odo * {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.px-about-counter-item .odo-visual {
+  display: inline-flex;
+  margin-top: 0;
+  font-size: inherit;
+  color: inherit;
+}
+
+.px-about-counter-item .odo-digit {
+  display: inline-block;
+  height: 1.05em;
+  margin-top: 0;
+  overflow: hidden;
+  font-size: inherit;
+  vertical-align: top;
+}
+
+.px-about-counter-item .odo-strip {
+  display: flex;
+  flex-direction: column;
+  /* The window and its rows must share one font size, or the window would
+     reveal two and a half digits instead of one. The label rule above also
+     adds a top margin to every span, so it has to be cancelled here. */
+  margin-top: 0;
+  font-size: inherit;
+  line-height: inherit;
+  will-change: transform;
+}
+
+.px-about-counter-item .odo-strip > span {
+  display: block;
+  height: 1.05em;
+  margin-top: 0;
+  font-size: inherit;
+  line-height: 1.05;
+  text-align: center;
+}
+
+.px-about-counter-item .odo-plain {
+  display: inline;
+  margin-top: 0;
+  font-size: inherit;
+  color: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .px-about-counter-item .odo-strip {
+    will-change: auto;
+  }
 }
 
 /* Band 2: Full-bleed flat tonal band (#0f172a) */
@@ -2257,7 +2688,7 @@ section[id],
 .px-about-visual-band {
   position: relative;
   z-index: 1;
-  padding: clamp(52px, 6vw, 84px) 0 clamp(44px, 5vw, 72px);
+  padding: clamp(14px, 1.8vw, 30px) 0 clamp(44px, 5vw, 72px);
   background: transparent;
 }
 
@@ -2604,24 +3035,43 @@ section[id],
 
 .px-pass-statements {
   list-style: none;
-  margin: 0;
+  margin: clamp(28px, 4vh, 48px) 0 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 40px;
+  gap: 16px;
 }
 
+/* Sticky stack: each statement pins under the nav and the next slides over
+   it while GSAP scrubs the covered card back — the gsap.com panels pattern. */
 .px-pass-statements li {
+  position: sticky;
+  top: calc(var(--nav-h, 54px) + 56px);
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
-  gap: 12px;
-  padding: 22px 0;
-  border-bottom: 1px solid rgba(226, 232, 240, 0.1);
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 16px;
+  padding: clamp(22px, 3vh, 32px) clamp(22px, 2.6vw, 34px);
+  background: linear-gradient(180deg, #101726 0%, #0b101b 100%);
+  border: 1px solid rgba(226, 232, 240, 0.1);
+  border-radius: 18px;
+  box-shadow: 0 18px 40px -30px rgba(0, 0, 0, 0.9);
+  will-change: transform;
+}
+
+.px-pass-statements li:nth-child(2) {
+  top: calc(var(--nav-h, 54px) + 72px);
+}
+
+.px-pass-statements li:nth-child(3) {
+  top: calc(var(--nav-h, 54px) + 88px);
+}
+
+.px-pass-statements li:nth-child(4) {
+  top: calc(var(--nav-h, 54px) + 104px);
 }
 
 .px-pass-statements li > span {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   color: #f59e0b;
   padding-top: 3px;
@@ -2630,14 +3080,14 @@ section[id],
 .px-pass-statements h3 {
   margin: 0 0 6px;
   font-family: var(--display);
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 600;
   color: #f8fafc;
 }
 
 .px-pass-statements p {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.65;
   color: #94a3b8;
 }
@@ -3890,4 +4340,530 @@ section[id],
   .px-event-intro .px-about-counter-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+
+/* ---- Pass: pinned category rail ---- */
+.px-pass-rail {
+  position: relative;
+  z-index: 1;
+  padding: clamp(40px, 6vh, 80px) 0 clamp(48px, 7vh, 96px);
+}
+
+.px-pass-rail__pin {
+  position: relative;
+  display: block;
+  padding-top: clamp(16px, 3vh, 32px);
+}
+
+.px-pass-rail__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 0 clamp(20px, 4vw, 56px) clamp(24px, 4vh, 40px);
+}
+
+.px-pass-rail__head h2 {
+  margin: 0;
+  max-width: 18ch;
+  font-family: var(--display);
+  font-size: clamp(30px, 3.6vw, 56px);
+  font-weight: 600;
+  line-height: 0.98;
+  letter-spacing: -0.03em;
+  text-transform: uppercase;
+  color: #f8fafc;
+}
+
+.px-pass-rail__count {
+  font: 700 11px/1 var(--mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #f59e0b;
+}
+
+
+
+.px-pass-tier-body {
+  min-width: 0;
+}
+
+.px-pass-tier-body h3 {
+  margin: 0 0 10px;
+  font-family: var(--display);
+  font-size: clamp(28px, 3.2vw, 52px);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: #f8fafc;
+}
+
+.px-pass-tier-price {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.px-pass-tier-price strong {
+  font-family: var(--display);
+  font-size: clamp(44px, 5.4vw, 92px);
+  font-weight: 700;
+  line-height: 0.9;
+  letter-spacing: -0.045em;
+  color: #f59e0b;
+}
+
+.px-pass-tier-price span {
+  font: 600 12px/1.4 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+
+
+.px-pass-rail .pass-tier-grid {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 10px clamp(20px, 4vw, 56px) 0;
+}
+
+/* ---- Venue: arrival route ---- */
+.px-venue-route {
+  position: relative;
+  z-index: 1;
+  padding: clamp(56px, 9vh, 112px) 0 clamp(32px, 5vh, 64px);
+}
+
+.px-venue-route-head {
+  max-width: 720px;
+  margin-bottom: clamp(24px, 4vh, 48px);
+}
+
+.px-venue-route-head h2 {
+  margin: 12px 0 12px;
+  font-family: var(--display);
+  font-size: clamp(32px, 4.4vw, 68px);
+  font-weight: 600;
+  line-height: 0.98;
+  letter-spacing: -0.035em;
+  color: #f8fafc;
+}
+
+.px-venue-route-head p {
+  max-width: 52ch;
+  margin: 0;
+  color: #94a3b8;
+  font-size: clamp(14px, 1.05vw, 17px);
+  line-height: 1.6;
+}
+
+.px-venue-route-map {
+  display: block;
+  width: 100%;
+  height: clamp(140px, 22vh, 240px);
+  overflow: visible;
+}
+
+.px-venue-route-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid rgba(226, 232, 240, 0.12);
+}
+
+.px-venue-route-steps li {
+  position: relative;
+  padding-top: 18px;
+}
+
+.px-venue-route-steps li::before {
+  content: '';
+  position: absolute;
+  top: -3px;
+  left: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(226, 232, 240, 0.35);
+}
+
+.px-venue-route-steps li.is-end::before {
+  background: #f59e0b;
+}
+
+.px-venue-route-steps b {
+  display: block;
+  font-family: var(--display);
+  font-size: clamp(26px, 3.2vw, 48px);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: #f8fafc;
+}
+
+.px-venue-route-steps span {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
+  color: #94a3b8;
+}
+
+.px-venue-route-steps em {
+  display: block;
+  margin-top: 8px;
+  font: 600 11px/1.4 var(--mono);
+  font-style: normal;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #f59e0b;
+}
+
+.px-venue-transit-img {
+  overflow: hidden;
+}
+
+.px-venue-transit-img img {
+  will-change: transform;
+}
+
+/* ---- Team: name marquee + outlined group numerals ---- */
+.px-team-marquee {
+  position: relative;
+  z-index: 1;
+  overflow: hidden;
+  padding: clamp(20px, 3vh, 34px) 0;
+  border-top: 1px solid rgba(226, 232, 240, 0.08);
+  border-bottom: 1px solid rgba(226, 232, 240, 0.08);
+}
+
+.px-team-marquee__inner {
+  display: flex;
+  width: max-content;
+  animation: px-team-marquee 42s linear infinite;
+}
+
+.px-team-marquee__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 22px;
+  padding-right: 22px;
+  font-family: var(--display);
+  font-size: clamp(24px, 3vw, 46px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+  color: rgba(248, 250, 252, 0.5);
+  white-space: nowrap;
+}
+
+.px-team-marquee__item i {
+  font-style: normal;
+  font-size: 0.42em;
+  color: #f59e0b;
+}
+
+@keyframes px-team-marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.px-team-group-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: end;
+  gap: clamp(16px, 2.6vw, 40px);
+  padding-bottom: 18px;
+  margin-bottom: clamp(20px, 3vh, 36px);
+  border-bottom: 1px solid rgba(226, 232, 240, 0.1);
+}
+
+.px-team-group-no {
+  font-family: var(--display);
+  font-size: clamp(52px, 6.4vw, 112px);
+  font-weight: 700;
+  line-height: 0.8;
+  letter-spacing: -0.06em;
+  color: transparent;
+  -webkit-text-stroke: 1.2px rgba(226, 232, 240, 0.3);
+}
+
+.px-team-group-copy h2 {
+  margin: 10px 0 6px;
+  font-family: var(--display);
+  font-size: clamp(30px, 3.6vw, 58px);
+  font-weight: 600;
+  line-height: 0.98;
+  letter-spacing: -0.035em;
+  color: #f8fafc;
+}
+
+.px-team-group-copy p {
+  margin: 0;
+  color: #94a3b8;
+  font-size: 14px;
+}
+
+.px-team-group .team-grid > * {
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .px-team-marquee__inner {
+    animation: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .px-venue-route-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 22px;
+  }
+
+  .px-team-group-head {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .px-team-group-head .px-team-count {
+    display: none;
+  }
+}
+
+
+/* ---- FAQ: numbered hairline ledger ---- */
+.px-faq2 {
+  padding: clamp(56px, 9vh, 108px) 0 clamp(40px, 6vh, 80px);
+}
+
+.px-faq2-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: clamp(24px, 4vw, 64px);
+  padding-bottom: clamp(20px, 3vh, 34px);
+  border-bottom: 1px solid rgba(226, 232, 240, 0.12);
+}
+
+.px-faq2-head-copy h2 {
+  margin: 12px 0 0;
+  font-family: var(--display);
+  font-size: clamp(36px, 5vw, 76px);
+  font-weight: 600;
+  line-height: 0.94;
+  letter-spacing: -0.04em;
+  color: #f8fafc;
+}
+
+.px-faq2-head-copy em {
+  font-style: italic;
+  color: #f59e0b;
+}
+
+.px-faq2-meta {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 14px clamp(24px, 3vw, 48px);
+  text-align: right;
+}
+
+.px-faq2-meta small {
+  display: block;
+  font: 700 10px/1.4 var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #64748b;
+}
+
+.px-faq2-meta b {
+  display: block;
+  margin-top: 4px;
+  font-family: var(--display);
+  font-size: clamp(20px, 2vw, 30px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: #f8fafc;
+}
+
+.px-faq2-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin: clamp(20px, 3vh, 32px) 0 clamp(10px, 2vh, 18px);
+}
+
+.px-faq2-controls .px-faq-search {
+  max-width: 320px;
+}
+
+.px-faq2-list {
+  border-top: 1px solid rgba(226, 232, 240, 0.1);
+}
+
+.px-faq2-item {
+  border-bottom: 1px solid rgba(226, 232, 240, 0.1);
+}
+
+.px-faq2-summary {
+  display: grid;
+  grid-template-columns: clamp(52px, 6vw, 92px) minmax(0, 1fr) auto 26px;
+  align-items: center;
+  gap: clamp(12px, 2vw, 28px);
+  padding: clamp(16px, 2.4vh, 26px) 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.px-faq2-summary::-webkit-details-marker {
+  display: none;
+}
+
+.px-faq2-num {
+  font-family: var(--display);
+  font-size: clamp(26px, 2.8vw, 44px);
+  font-weight: 700;
+  line-height: 0.9;
+  letter-spacing: -0.05em;
+  color: transparent;
+  -webkit-text-stroke: 1.1px rgba(226, 232, 240, 0.34);
+  transition: -webkit-text-stroke-color 0.3s ease, transform 0.4s ease;
+}
+
+.px-faq2-item:hover .px-faq2-num,
+.px-faq2-item[open] .px-faq2-num {
+  -webkit-text-stroke-color: rgba(245, 158, 11, 0.85);
+}
+
+.px-faq2-q {
+  font-family: var(--display);
+  font-size: clamp(17px, 1.7vw, 26px);
+  font-weight: 500;
+  line-height: 1.22;
+  letter-spacing: -0.01em;
+  color: #e2e8f0;
+  transition: color 0.3s ease;
+}
+
+.px-faq2-item:hover .px-faq2-q,
+.px-faq2-item[open] .px-faq2-q {
+  color: #f8fafc;
+}
+
+.px-faq2-tag {
+  font: 700 9.5px/1 var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.px-faq2-chev {
+  width: 22px;
+  height: 22px;
+  color: #94a3b8;
+  justify-self: end;
+}
+
+.px-faq2-item[open] .px-faq2-chev {
+  color: #f59e0b;
+}
+
+.px-faq2-answer {
+  padding: 0 26px clamp(18px, 2.4vh, 28px) clamp(52px, 6vw, 92px);
+}
+
+.px-faq2-answer p {
+  max-width: 74ch;
+  margin: 0;
+  color: #9aa8bb;
+  font-size: clamp(14px, 1.05vw, 16.5px);
+  line-height: 1.68;
+}
+
+@media (max-width: 767px) {
+  .px-faq2-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .px-faq2-meta {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    text-align: left;
+  }
+
+  .px-faq2-summary {
+    grid-template-columns: 44px minmax(0, 1fr) 22px;
+  }
+
+  .px-faq2-tag {
+    display: none;
+  }
+
+  .px-faq2-answer {
+    padding-left: 0;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Pinned rails: clear the fixed nav and use the whole viewport.
+   The nav is 90px tall at desktop (--nav-h + padding); pinned sections start
+   below it so a headline is never cut by the bar.
+--------------------------------------------------------------------------- */
+:root {
+  --nav-clear: calc(var(--nav-h, 54px) + 48px);
+}
+
+/* The About manifesto still pins; the pass rail no longer does. */
+.px-manifesto__pin {
+  box-sizing: border-box;
+  padding-top: var(--nav-clear);
+}
+
+@media (max-width: 767px) {
+  .px-manifesto__pin {
+    padding-top: 0;
+  }
+}
+
+/* Announcement body links (admin-written rich text, e.g. "Read
+   Instructions") get the house gold machined treatment instead of a bare
+   underlined link — scoped to announcement cards only. */
+.px-about-visual-copy .rich-text a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 18px;
+  border: 1px solid rgba(245, 208, 97, 0.65);
+  border-radius: 0;
+  background: linear-gradient(180deg, rgba(54, 38, 10, 0.96) 0%, rgba(22, 15, 4, 0.98) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(254, 243, 199, 0.28),
+    0 8px 20px rgba(0, 0, 0, 0.5);
+  clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 8px 100%, 0 50%);
+  color: #fde68a;
+  font: 700 11px var(--mono, monospace);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-decoration: none;
+  transition:
+    border-color 0.35s cubic-bezier(0.16, 1, 0.3, 1),
+    background 0.35s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.px-about-visual-copy .rich-text a:hover {
+  border-color: rgba(250, 204, 21, 0.9);
+  background: linear-gradient(180deg, rgba(72, 50, 14, 0.98) 0%, rgba(30, 20, 6, 0.99) 100%);
+  color: #fef3c7;
+  transform: translateY(-1px);
 }

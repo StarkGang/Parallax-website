@@ -1,0 +1,244 @@
+/* ---------------------------------------------------------------------------
+   Portal motion layer. Transform / opacity / border-color only, all on the
+   house ease (var(--ease)). Pairs with the GSAP choreography in Portal.jsx:
+   the sliding sidebar cursor, staggered route entrances and the global button
+   press physics from lib/motion/buttons.js.
+--------------------------------------------------------------------------- */
+
+:root {
+  --px-ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* ---- Sidebar: sliding active-route cursor ---- */
+
+.portal-side nav {
+  position: relative;
+}
+
+.portal-side-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.16);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, width, height;
+}
+
+.portal-side nav a {
+  position: relative;
+  z-index: 1;
+  border-top-color: rgba(255, 255, 255, 0.06);
+  transition:
+    color 0.35s var(--px-ease),
+    background-color 0.35s var(--px-ease),
+    border-color 0.35s var(--px-ease);
+}
+
+/* The cursor pill replaces the static active background. */
+.portal-side nav a.active {
+  background: transparent;
+  color: #e0f4ff;
+}
+
+.portal-side,
+.team-action-card,
+.team-card,
+.reg-upload-card {
+  transition:
+    border-color 0.4s var(--px-ease),
+    background-color 0.4s var(--px-ease),
+    box-shadow 0.4s var(--px-ease);
+}
+
+/* Hover-only effects are gated behind (hover: hover): on Android a tap can
+   otherwise leave a card stuck in its lifted/hover state. */
+@media (hover: hover) {
+  .portal-side:hover {
+    border-color: rgba(255, 255, 255, 0.16);
+  }
+
+  .field input:hover:not(:disabled):not(:focus),
+  .field select:hover:not(:disabled):not(:focus),
+  .field textarea:hover:not(:disabled):not(:focus) {
+    border-color: rgba(255, 255, 255, 0.3);
+    background: rgba(15, 23, 42, 0.85);
+  }
+
+  .reg-tl-card:hover {
+    transform: translateY(-2px);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      0 22px 48px -26px rgba(0, 0, 0, 0.9),
+      0 0 0 1px rgba(245, 208, 97, 0.06);
+  }
+
+  .reg-tl-card:hover .reg-tl-banner img {
+    transform: scale(1.045);
+  }
+
+  .team-action-card:hover {
+    border-color: rgba(255, 255, 255, 0.18);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.05),
+      0 20px 44px -28px rgba(0, 0, 0, 0.9);
+  }
+
+  .reg-upload-card:hover:not(.is-uploaded) {
+    border-color: rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.035);
+  }
+}
+
+.field input:focus,
+.field select:focus,
+.field textarea:focus {
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(15, 23, 42, 0.95);
+  box-shadow:
+    0 0 0 3px rgba(56, 189, 248, 0.16),
+    0 10px 28px -16px rgba(56, 189, 248, 0.45);
+}
+
+.field input,
+.field select,
+.field textarea {
+  transition:
+    border-color 0.3s var(--px-ease),
+    background-color 0.3s var(--px-ease),
+    box-shadow 0.3s var(--px-ease);
+}
+
+/* ---- Registration timeline cards: hover lift with a gold breath ---- */
+
+.reg-tl-card {
+  transition:
+    border-color 0.4s var(--px-ease),
+    transform 0.4s var(--px-ease),
+    box-shadow 0.4s var(--px-ease);
+}
+
+.reg-tl-banner {
+  overflow: hidden;
+}
+
+.reg-tl-banner img {
+  transition: transform 0.7s var(--px-ease);
+  will-change: transform;
+}
+
+/* ---- Team & profile action cards ---- */
+
+/* ---- Upload cards: drag glow, uploaded settle ---- */
+
+.reg-upload-card {
+  transition:
+    border-color 0.35s var(--px-ease),
+    background-color 0.35s var(--px-ease),
+    transform 0.35s var(--px-ease),
+    box-shadow 0.35s var(--px-ease);
+}
+
+.reg-upload-card.is-dragover {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.06);
+  transform: scale(1.012);
+  box-shadow:
+    0 0 0 4px rgba(56, 189, 248, 0.12),
+    0 14px 34px -20px rgba(56, 189, 248, 0.5);
+}
+
+.reg-upload-card.is-uploaded {
+  border-color: rgba(61, 220, 151, 0.35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.reg-upload-card.is-uploaded .reg-upload-file-strip {
+  transition: border-color 0.4s var(--px-ease);
+}
+
+/* ---- Mobile tab pills: springy active state ---- */
+
+.portal-mobile-tab-item {
+  transition:
+    background-color 0.35s var(--px-ease),
+    color 0.35s var(--px-ease),
+    border-color 0.35s var(--px-ease),
+    transform 0.35s var(--px-ease);
+}
+
+.portal-mobile-tab-item:active {
+  transform: scale(0.96);
+}
+
+/* ---- View Transitions: the portal's page-switch choreography ----
+   The router's viewTransition prop wraps each tab switch in
+   document.startViewTransition(). The old page stays frozen on screen while
+   the new one mounts, then the two crossfade on the compositor. */
+
+/* The identity rail is identical on every tab — its own snapshot layer means
+   it never participates in the crossfade at all: zero flicker. */
+.portal-side {
+  view-transition-name: portal-side;
+}
+
+/* Same for every other piece of persistent chrome: the page header (title +
+   actions) and the site navbar are pixel-identical across portal tabs, so
+   each gets its own layer and stays perfectly still while only the middle
+   content crossfades. */
+.page-title {
+  view-transition-name: portal-page-title;
+}
+
+header.nav {
+  view-transition-name: site-nav;
+}
+
+.portal-mobile-user-bar {
+  view-transition-name: portal-user-bar;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.3s;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* The old page leaves on the brake curve while the new one settles on the
+   house ease — reads as a push, not a flat fade. */
+::view-transition-old(root) {
+  animation-timing-function: cubic-bezier(0.7, 0, 0.2, 1);
+}
+
+/* ---- Reduced motion: static but complete ---- */
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+  }
+
+  /* The JS cursor never runs, so the static active pill stays on. */
+  .portal-side nav a.active {
+    background: rgba(56, 189, 248, 0.1);
+  }
+
+  .portal-side nav a,
+  .reg-tl-card,
+  .reg-tl-banner img,
+  .team-action-card,
+  .reg-upload-card,
+  .portal-mobile-tab-item,
+  .field input,
+  .field select,
+  .field textarea {
+    transition: none;
+  }
+
+  .reg-tl-card:hover,
+  .reg-upload-card.is-dragover {
+    transform: none;
+  }
+}

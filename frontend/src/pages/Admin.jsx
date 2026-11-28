@@ -1467,8 +1467,6 @@ function formFromEvent(item) {
       includedEligible: true,
       requiresApproval: false,
       sortOrder: 0,
-      addonChargeBasis: 'per_participant',
-      teamFeeBasis: 'per_participant',
       iconId: null,
       bannerUrl: '',
     };
@@ -1501,8 +1499,6 @@ function formFromEvent(item) {
     includedEligible: item.includedEligible !== false,
     requiresApproval: Boolean(item.requiresApproval),
     sortOrder: item.sortOrder ?? 0,
-    addonChargeBasis: item.addonChargeBasis || 'per_participant',
-    teamFeeBasis: item.teamFeeBasis || 'per_participant',
     iconId: item.iconId || null,
     bannerUrl: item.bannerUrl || '',
   };
@@ -1607,8 +1603,6 @@ function EventForm({ editionId, categories, initial, onDone, onClose }) {
         baseValuePaise: paise(form.baseValue),
         includedEligible: form.includedEligible,
         addonPricePaise: paise(form.addonPrice),
-        addonChargeBasis: form.addonChargeBasis,
-        teamFeeBasis: form.teamFeeBasis || 'per_participant',
         capacity: Number(form.capacity) || 0,
         capacityUnit: form.capacityUnit,
         startsAt: fromLocalInput(form.startsAt),
@@ -1866,24 +1860,6 @@ function EventForm({ editionId, categories, initial, onDone, onClose }) {
             value={form.addonPrice}
             onChange={(event) => set('addonPrice', event.target.value)}
           />
-        </Field>
-        <Field label="Add-on charge basis">
-          <select
-            value={form.addonChargeBasis}
-            onChange={(event) => set('addonChargeBasis', event.target.value)}
-          >
-            <option value="per_participant">Per participant</option>
-            <option value="per_team">Per team</option>
-          </select>
-        </Field>
-        <Field label="Team fee basis">
-          <select
-            value={form.teamFeeBasis}
-            onChange={(event) => set('teamFeeBasis', event.target.value)}
-          >
-            <option value="per_participant">Per participant</option>
-            <option value="per_team">Per team</option>
-          </select>
         </Field>
         <Field label="Team min size">
           <input
@@ -2558,9 +2534,7 @@ export function AdminPolicy() {
     if (!current) {
       if (!policies.loading && rows.length === 0) {
         setForm({
-          passPrice: '500',
           includedEventCount: 3,
-          mode: 'up_to',
           cap: '450',
           capInclusive: true,
           allowancePackOrder: 0,
@@ -2569,7 +2543,6 @@ export function AdminPolicy() {
           teamMembersRequirePass: true,
           holdMinutes: 15,
           deadline: '',
-          teamFeeBasisDefault: 'per_participant',
           gstNote: 'Inclusive of all applicable taxes',
           platformFeePercent: '0',
           platformFeeExemptUnder: '0',
@@ -2579,9 +2552,7 @@ export function AdminPolicy() {
       return;
     }
     setForm({
-      passPrice: rupees(current.passPricePaise),
       includedEventCount: current.includedEventCount,
-      mode: current.includedSelectionMode,
       cap: current.includedValueCapPaise != null ? rupees(current.includedValueCapPaise) : '',
       capInclusive: current.capInclusive,
       allowancePackOrder: Number(current.allowancePackOrder ?? 0),
@@ -2590,7 +2561,6 @@ export function AdminPolicy() {
       teamMembersRequirePass: current.teamMembersRequirePass,
       holdMinutes: current.holdMinutes,
       deadline: toLocalInput(current.selectionChangeDeadline),
-      teamFeeBasisDefault: current.teamFeeBasisDefault || 'per_participant',
       gstNote: current.gstNote || '',
       platformFeePercent: current.platformFeeBps ? String(current.platformFeeBps / 100) : '0',
       platformFeeExemptUnder: current.platformFeeExemptUnderPaise
@@ -2603,16 +2573,13 @@ export function AdminPolicy() {
   const set = (key, value) => setForm((value_) => ({ ...value_, [key]: value }));
 
   const payloadFrom = () => ({
-    passPricePaise: paise(form.passPrice),
     includedEventCount: form.includedEventCount === '' ? 0 : Number(form.includedEventCount),
-    includedSelectionMode: form.mode,
     includedValueCapPaise: form.cap === '' || form.cap == null ? null : paise(form.cap),
     capInclusive: form.capInclusive,
     allowancePackOrder: Number(form.allowancePackOrder ?? 0),
     lunchIncludedDays: form.lunchDays,
     addonRequiresPass: form.addonRequiresPass,
     teamMembersRequirePass: form.teamMembersRequirePass,
-    teamFeeBasisDefault: form.teamFeeBasisDefault,
     holdMinutes: Number(form.holdMinutes) || 15,
     selectionChangeDeadline: fromLocalInput(form.deadline),
     gstNote: form.gstNote || null,
@@ -2711,18 +2678,6 @@ export function AdminPolicy() {
           <Badge tone="accent">Current v{current?.version}</Badge>
         </div>
         <FieldGrid>
-          <Field
-            label="Fallback pass price (₹)"
-            hint="Registration tiers set what attendees actually pay. This price is only for manual passes and desk seeding."
-          >
-            <input
-              type="number"
-              min="0"
-              step="50"
-              value={form.passPrice}
-              onChange={(event) => set('passPrice', event.target.value)}
-            />
-          </Field>
           <Field label="Included event count (-1 = unlimited under cap)">
             <input
               type="number"
@@ -2739,12 +2694,6 @@ export function AdminPolicy() {
             >
               <option value="0">0 — Cheapest first (protects revenue)</option>
               <option value="1">1 — Expensive first (maximizes discount)</option>
-            </select>
-          </Field>
-          <Field label="Selection mode">
-            <select value={form.mode} onChange={(event) => set('mode', event.target.value)}>
-              <option value="up_to">Up to</option>
-              <option value="exact">Exactly</option>
             </select>
           </Field>
           <Field label="Included value cap (₹, blank = no cap)">
@@ -2772,15 +2721,6 @@ export function AdminPolicy() {
               value={form.deadline}
               onChange={(event) => set('deadline', event.target.value)}
             />
-          </Field>
-          <Field label="Default team fee basis">
-            <select
-              value={form.teamFeeBasisDefault}
-              onChange={(event) => set('teamFeeBasisDefault', event.target.value)}
-            >
-              <option value="per_participant">Per participant</option>
-              <option value="per_team">Per team</option>
-            </select>
           </Field>
           <Field label="GST note">
             <input value={form.gstNote} onChange={(event) => set('gstNote', event.target.value)} />
@@ -2856,19 +2796,17 @@ export function AdminPolicy() {
       </Panel>
 
       <DataTable
-        head={['Version', 'Fallback pass', 'Included', 'Cap', 'Mode', 'Published', 'Reason', '']}
+        head={['Version', 'Included', 'Cap', 'Published', 'Reason', '']}
       >
         {rows.map((row) => (
           <tr key={row.id}>
             <td>
               v{row.version} {row.isCurrent ? <Badge tone="good">Current</Badge> : null}
             </td>
-            <td>{money(row.passPricePaise)}</td>
             <td>{row.includedEventCount}</td>
             <td>
               {row.includedValueCapPaise != null ? money(row.includedValueCapPaise) : 'No cap'}
             </td>
-            <td>{row.includedSelectionMode}</td>
             <td>{date(row.createdAt)}</td>
             <td>{row.reason || '-'}</td>
             <td style={{ textAlign: 'right' }}>
@@ -3055,6 +2993,7 @@ export function AdminRegistrations() {
   const [forceCancelTarget, setForceCancelTarget] = useState(null);
   const [forceCancelForm, setForceCancelForm] = useState({
     reason: 'Removed from event by administration',
+    overrideCutoff: false,
     issueRefund: true,
     refundMode: 'full',
     customAmount: '',
@@ -3112,6 +3051,7 @@ export function AdminRegistrations() {
     setForceCancelTarget(row);
     setForceCancelForm({
       reason: 'Removed from event by administration',
+      overrideCutoff: false,
       issueRefund: Boolean(!row.isIncluded && row.feePaise > 0 && row.isRefundable),
       refundMode: 'full',
       customAmount: row.refundableAmountPaise ? String(row.refundableAmountPaise / 100) : '',
@@ -3125,6 +3065,10 @@ export function AdminRegistrations() {
     setActionBusy(true);
     setActionMessage(null);
     try {
+      const reason = forceCancelForm.reason.trim();
+      if (reason.length < 3) {
+        throw new Error('Enter a removal reason of at least 3 characters.');
+      }
       const isPaid = !forceCancelTarget.isIncluded && forceCancelTarget.feePaise > 0;
       let refundPaise = null;
       if (isPaid && forceCancelForm.issueRefund) {
@@ -3151,14 +3095,33 @@ export function AdminRegistrations() {
         }
       }
 
-      await adminApi.forceCancelEventRegistration(editionId, forceCancelTarget.id, {
-        reason: forceCancelForm.reason.trim() || 'Removed from event by administration',
+      const res = await adminApi.forceCancelEventRegistration(editionId, forceCancelTarget.id, {
+        reason,
+        force: Boolean(forceCancelForm.overrideCutoff),
         issueRefund: Boolean(isPaid && forceCancelForm.issueRefund),
         refundAmountPaise: refundPaise,
         refundReasonNote: forceCancelForm.refundReason.trim() || null,
       });
-
+      const refund = res?.data?.refund;
+      const target = forceCancelTarget;
       setForceCancelTarget(null);
+      // Say exactly what happened: the old flow closed the sheet in silence, so
+      // an operator could not tell a refund that went out from one that never
+      // started until the ledger was refreshed by hand.
+      setActionMessage({
+        tone: 'success',
+        text: refund
+          ? `${target.userName} was removed from ${target.eventTitle}. ${money(
+              refund.amountPaise,
+            )} ${
+              refund.status === 'processed'
+                ? 'was refunded and is settled.'
+                : refund.status === 'processing'
+                  ? 'was sent to the gateway and is settling.'
+                  : `is queued as a refund request — approve it in Finance → Refunds to send the money.`
+            }`
+          : `${target.userName} was removed from ${target.eventTitle}. No refund was issued.`,
+      });
       rows.reload();
     } catch (err) {
       setActionMessage({ tone: 'error', text: err.message });
@@ -3197,12 +3160,24 @@ export function AdminRegistrations() {
         );
       }
 
-      await adminApi.refundEventRegistration(editionId, refundTarget.id, {
+      const res = await adminApi.refundEventRegistration(editionId, refundTarget.id, {
         amountPaise: amtPaise,
         reasonNote: refundForm.reasonNote.trim() || null,
       });
 
+      const refund = res?.data;
+      const target = refundTarget;
       setRefundTarget(null);
+      // This button files the request; money leaves only from the refunds
+      // table, so say that instead of implying the refund already went out.
+      if (refund?.status === 'pending') {
+        setActionMessage({
+          tone: 'info',
+          text: `${money(refund.amountPaise ?? amtPaise)} refund for ${
+            target?.userName || 'this registration'
+          } is queued. Approve it in Finance → Refunds to send the money.`,
+        });
+      }
       rows.reload();
     } catch (err) {
       setActionMessage({ tone: 'error', text: err.message });
@@ -3408,6 +3383,31 @@ export function AdminRegistrations() {
                     ) : (
                       <Badge tone="muted">Cancelled by User</Badge>
                     )}
+                    {!row.isIncluded ? (
+                      row.refundStatus === 'refunded' ? (
+                        <div style={{ marginTop: 2 }}>
+                          <Badge tone="good">Refunded {money(row.refundedAmountPaise)}</Badge>
+                        </div>
+                      ) : row.refundStatus === 'partial' ? (
+                        <div style={{ marginTop: 2 }}>
+                          <Badge tone="warn">
+                            Partly refunded {money(row.refundedAmountPaise)} of {money(row.feePaise)}
+                          </Badge>
+                        </div>
+                      ) : row.refundStatus === 'in_flight' ? (
+                        <div style={{ marginTop: 2 }}>
+                          <Badge tone="warn">Refund in flight {money(row.refundedAmountPaise)}</Badge>
+                        </div>
+                      ) : row.refundStatus === 'pending' ? (
+                        <div style={{ marginTop: 2 }}>
+                          <Badge tone="warn">Refund pending</Badge>
+                        </div>
+                      ) : (
+                        <div className="table-sub" style={{ fontSize: '11px', marginTop: '2px' }}>
+                          No refund issued
+                        </div>
+                      )
+                    ) : null}
                     {row.cancellationReason ? (
                       <div className="table-sub" style={{ fontSize: '11px', marginTop: '2px' }}>
                         {row.cancellationReason}
@@ -3605,27 +3605,62 @@ export function AdminRegistrations() {
                     </div>
 
                     {forceCancelForm.refundMode === 'custom' ? (
-                      <Field
-                        label={`Custom Refund Amount in ₹ (Max: ₹${
-                          forceCancelTarget.refundableAmountPaise / 100
-                        })`}
-                        hint="Cannot exceed the paid amount"
-                      >
-                        <input
-                          type="number"
-                          min="0.01"
-                          step="0.01"
-                          max={forceCancelTarget.refundableAmountPaise / 100}
-                          step="0.01"
-                          value={forceCancelForm.customAmount}
-                          onChange={(e) =>
-                            setForceCancelForm({
-                              ...forceCancelForm,
-                              customAmount: e.target.value,
-                            })
-                          }
-                        />
-                      </Field>
+                      <>
+                        <Field
+                          label={`Custom Refund Amount in ₹ (Max: ₹${
+                            forceCancelTarget.refundableAmountPaise / 100
+                          })`}
+                          hint="Cannot exceed the paid amount"
+                        >
+                          <input
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            max={forceCancelTarget.refundableAmountPaise / 100}
+                            value={forceCancelForm.customAmount}
+                            onChange={(e) =>
+                              setForceCancelForm({
+                                ...forceCancelForm,
+                                customAmount: e.target.value,
+                              })
+                            }
+                          />
+                        </Field>
+                        {(() => {
+                          // Late cancellations keep part of the fee. Say the split
+                          // out loud so nobody expects a full refund, and so the
+                          // retained money is visibly still refundable later.
+                          const requested = Math.round(
+                            Number(forceCancelForm.customAmount || 0) * 100,
+                          );
+                          const refunding = Math.min(
+                            Math.max(0, requested),
+                            forceCancelTarget.refundableAmountPaise,
+                          );
+                          const retained = Math.max(
+                            0,
+                            forceCancelTarget.refundableAmountPaise - refunding,
+                          );
+                          return (
+                            <div style={{ marginTop: 8 }}>
+                              <InlineMessage tone="info">
+                                The seat, ticket and entry are cancelled either way.{' '}
+                                <b>{money(refunding)}</b> goes back now
+                                {retained > 0 ? (
+                                  <>
+                                    {' '}
+                                    and <b>{money(retained)}</b> is retained as the cancellation
+                                    charge. The retained amount stays refundable later from this
+                                    row if you change your mind.
+                                  </>
+                                ) : (
+                                  ' - that is the whole refundable amount.'
+                                )}
+                              </InlineMessage>
+                            </div>
+                          );
+                        })()}
+                      </>
                     ) : null}
 
                     <Field label="Refund Note (for records)">
@@ -3668,6 +3703,33 @@ export function AdminRegistrations() {
           />
         </Field>
 
+        <label
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: '8px',
+            margin: '4px 0 12px 0',
+            cursor: 'pointer',
+            fontSize: '13px',
+            lineHeight: 1.5,
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={forceCancelForm.overrideCutoff}
+            onChange={(e) =>
+              setForceCancelForm({ ...forceCancelForm, overrideCutoff: e.target.checked })
+            }
+          />
+          <span>
+            I confirm this event starts within 24 hours and I override the cancellation cutoff.
+            <small className="table-sub" style={{ display: 'block' }}>
+              Leave this off for events more than 24 hours away. The server still enforces the
+              cutoff.
+            </small>
+          </span>
+        </label>
+
         <div className="sheet-actions">
           <Button variant="ghost" onClick={() => setForceCancelTarget(null)}>
             Keep Registration
@@ -3675,7 +3737,7 @@ export function AdminRegistrations() {
           <Button
             variant="danger"
             onClick={submitForceCancel}
-            disabled={actionBusy || !forceCancelForm.reason.trim()}
+            disabled={actionBusy || forceCancelForm.reason.trim().length < 3}
           >
             {actionBusy ? 'Removing...' : 'Confirm Force Removal'}
           </Button>
@@ -3731,7 +3793,6 @@ export function AdminRegistrations() {
             min="0.01"
             step="0.01"
             max={(refundTarget?.refundableAmountPaise || 0) / 100}
-            step="0.01"
             value={refundForm.amount}
             onChange={(e) => setRefundForm({ ...refundForm, amount: e.target.value })}
             required
@@ -3994,14 +4055,63 @@ export function AdminPayments() {
     note: '',
   });
   const [message, setMessage] = useState(null);
+  const [busyRefundId, setBusyRefundId] = useState(null);
   const list = payments.data?.data || [];
   const refundRows = refunds.data?.data || [];
+  const refundStats = refundRows.reduce(
+    (acc, row) => {
+      const amt = Number(row.amountPaise) || 0;
+      if (row.status === 'pending' || row.status === 'failed') {
+        acc.pendingCount += 1;
+        acc.pendingPaise += amt;
+      } else if (row.status === 'processing') {
+        acc.processingCount += 1;
+        acc.processingPaise += amt;
+      } else if (row.status === 'processed') {
+        acc.doneCount += 1;
+        acc.donePaise += amt;
+      }
+      return acc;
+    },
+    {
+      pendingCount: 0,
+      pendingPaise: 0,
+      processingCount: 0,
+      processingPaise: 0,
+      doneCount: 0,
+      donePaise: 0,
+    },
+  );
+
+  const processRefundRow = async (row) => {
+    setBusyRefundId(row.id);
+    setMessage(null);
+    try {
+      const res = await adminApi.processRefund(editionId, row.id);
+      const status = res.data?.status;
+      setMessage({
+        tone: status === 'failed' ? 'error' : 'success',
+        text:
+          status === 'processed'
+            ? `Refund of ${money(res.data?.amountPaise ?? row.amountPaise)} to ${row.userName} is settled.`
+            : status === 'failed'
+              ? `The gateway rejected this refund for ${row.userName}. The money was not returned.`
+              : `Refund of ${money(res.data?.amountPaise ?? row.amountPaise)} for ${row.userName} is in flight at the gateway.`,
+      });
+      await Promise.all([payments.reload(), refunds.reload()]);
+    } catch (err) {
+      setMessage({ tone: 'error', text: err.message });
+    } finally {
+      setBusyRefundId(null);
+    }
+  };
 
   const remainingForOrder = (orderRow) => {
     if (!orderRow) return 0;
-    // Prefer the server-computed refundedPaise which already accounts for
-    // pending + processing + processed refunds so we never offer to refund
-    // money that is already committed (even if not yet settled).
+    // The server computes ``refundablePaise`` with the same committed-refund
+    // definition the refund endpoint enforces (pending + processing + processed),
+    // so the panel offers exactly what the API will accept.
+    if (orderRow.refundablePaise != null) return Number(orderRow.refundablePaise);
     const committed = Number(orderRow.refundedPaise) || 0;
     return Math.max(0, (Number(orderRow.amountPaise) || 0) - committed);
   };
@@ -4031,7 +4141,7 @@ export function AdminPayments() {
       if (amtPaise > maxPaise) {
         throw new Error(`Refund cannot exceed the remaining refundable amount of ${money(maxPaise)}.`);
       }
-      await adminApi.createRefund(editionId, {
+      const res = await adminApi.createRefund(editionId, {
         orderId: target.id,
         amountPaise: amtPaise,
         reasonCode: form.reasonCode,
@@ -4039,7 +4149,41 @@ export function AdminPayments() {
       });
       await Promise.all([payments.reload(), refunds.reload()]);
       setTarget(null);
-      setMessage({ tone: 'success', text: `Refund of ${money(amtPaise)} initiated.` });
+      // The server decides the real amount: one order can only return its own
+      // money even when the registration holds more. Repeating the typed number
+      // back would claim a refund that never happened.
+      const settledPaise = Number(res?.data?.amountPaise ?? amtPaise);
+      const leftPaise = Number(res?.data?.remainingPaise ?? 0);
+      const settledState = res?.data?.status;
+      const queued = settledState === 'pending';
+      const retainedFee = Number(res?.data?.retainedPlatformFeePaise || 0);
+      const feeLine = retainedFee
+        ? ` The ${money(retainedFee)} platform fee is non-refundable and stays on the order.`
+        : '';
+      const settledLine =
+        settledState === 'processed'
+          ? 'is settled'
+          : settledState === 'processing'
+            ? 'is settling at the gateway'
+            : 'is queued';
+      const shortfall = amtPaise - settledPaise;
+      // Nothing leaves the gateway from this form any more: it queues a request
+      // the finance desk approves in the refunds table, so the wording must not
+      // claim money has gone back.
+      setMessage({
+        tone: shortfall > 0 ? 'warn' : queued ? 'info' : 'success',
+        text: queued
+          ? `${money(settledPaise)} ${
+              shortfall > 0 ? `of the ${money(amtPaise)} requested ` : ''
+            }refund ${settledLine} — approve it in the refunds table below to send the money.${
+              leftPaise > 0 ? ` ${money(leftPaise)} is still refundable on this order.` : ''
+            }${feeLine}`
+          : shortfall > 0
+            ? `${money(settledPaise)} of the ${money(amtPaise)} requested ${settledLine}: this order only holds ${money(settledPaise)}. ${money(leftPaise)} is still refundable on it.`
+            : leftPaise > 0
+              ? `Refund of ${money(settledPaise)} ${settledLine}. ${money(leftPaise)} is still refundable on this order.`
+              : `Refund of ${money(settledPaise)} ${settledLine}. The order is fully refunded and its seats are released.`,
+      });
     } catch (error) {
       setMessage({ tone: 'error', text: error.message });
     }
@@ -4052,113 +4196,277 @@ export function AdminPayments() {
       {payments.loading ? <Loading label="Loading payments" rows={2} /> : null}
       {payments.error ? <ErrorBox error={payments.error} onRetry={payments.reload} /> : null}
       <DataTable
-        head={['Participant', 'Purpose', 'Amount', 'Refunded', 'Status', 'Created', 'Paid', '']}
+        head={['Participant', 'What they paid for', 'Amount', 'Refunded', 'Status', 'Created', 'Paid', '']}
         empty={!list.length && !payments.loading ? 'No payments recorded.' : null}
       >
-        {list.map((row) => (
-          <tr key={row.id}>
-            <td>
-              <b>{row.userName}</b>
-              <div className="table-sub">{row.userEmail}</div>
-            </td>
-            <td>{row.purpose}</td>
-            <td>{money(row.amountPaise)}</td>
-            <td>
-              {Number(row.refundedPaise) > 0 ? (
-                <span style={{ color: '#f87171', fontWeight: 600 }}>
-                  -{money(Number(row.refundedPaise))}
-                </span>
-              ) : (
-                <span className="muted" style={{ fontSize: '12px' }}>—</span>
-              )}
-            </td>
-            <td>
-              <StatusBadge status={row.status} />
-            </td>
-            <td>{date(row.createdAt)}</td>
-            <td>{row.paidAt ? date(row.paidAt) : '-'}</td>
-            <td>
-              {row.status === 'paid' && remainingForOrder(row) > 0 ? (
-                <button className="table-action" onClick={() => openRefund(row)}>
-                  Refund
-                </button>
-              ) : row.status === 'paid' && remainingForOrder(row) <= 0 ? (
-                <span className="mono-note" style={{ fontSize: '11px', opacity: 0.6 }}>
-                  Fully committed
-                </span>
-              ) : null}
-            </td>
-          </tr>
-        ))}
+        {list.map((row) => {
+          const refunded = Number(row.refundedPaise) || 0;
+          const amount = Number(row.amountPaise) || 0;
+          const left = remainingForOrder(row);
+          const seats = row.seats || [];
+          const liveSeats = Number(row.liveSeatCount ?? 0);
+          const derived = row.displayStatus || row.status;
+          return (
+            <tr key={row.id}>
+              <td>
+                <b>{row.userName}</b>
+                <div className="table-sub">{row.userEmail}</div>
+              </td>
+              <td>
+                <b>{row.purposeLabel || row.purpose}</b>
+                <div className="table-sub">
+                  Order <span className="mono-note">{row.shortId || String(row.id).slice(0, 8)}</span>
+                  {seats.length
+                    ? ` · ${seats.length} seat${seats.length === 1 ? '' : 's'} · ${liveSeats} still held`
+                    : ''}
+                </div>
+                {seats.length ? (
+                  <div className="table-sub" style={{ opacity: 0.85 }}>
+                    {seats
+                      .slice(0, 2)
+                      .map((seat) => `${seat.eventTitle} (${money(seat.feePaise)})`)
+                      .join(' · ')}
+                    {seats.length > 2 ? ` +${seats.length - 2} more` : ''}
+                  </div>
+                ) : null}
+              </td>
+              <td>
+                <b>{money(amount)}</b>
+                {refunded > 0 && left > 0 ? (
+                  <div className="table-sub" style={{ color: 'var(--adm-warn)' }}>
+                    {money(left)} still refundable
+                  </div>
+                ) : null}
+              </td>
+              <td>
+                {refunded > 0 ? (
+                  <span style={{ color: 'var(--adm-bad)', fontWeight: 600 }}>-{money(refunded)}</span>
+                ) : (
+                  <span className="muted" style={{ fontSize: '12px' }}>
+                    —
+                  </span>
+                )}
+              </td>
+              <td>
+                {derived === 'refunded' ? (
+                  <Badge tone="muted">refunded</Badge>
+                ) : derived === 'refund_in_flight' ? (
+                  <Badge tone="warn">refund in flight</Badge>
+                ) : derived === 'partially_refunded' ? (
+                  <Badge tone="warn">partly refunded</Badge>
+                ) : derived === 'refund_pending' ? (
+                  <Badge tone="warn">refund pending</Badge>
+                ) : (
+                  <StatusBadge status={row.status} />
+                )}
+                {derived === 'refund_in_flight' && Number(row.inFlightRefundPaise) > 0 ? (
+                  <div className="table-sub">
+                    {money(Number(row.inFlightRefundPaise))} at the bank - seats already released
+                  </div>
+                ) : null}
+                {row.pendingRefundCount > 0 ? (
+                  <div className="table-sub">{row.pendingRefundCount} request awaiting confirmation</div>
+                ) : null}
+              </td>
+              <td>{date(row.createdAt)}</td>
+              <td>{row.paidAt ? date(row.paidAt) : '-'}</td>
+              <td>
+                {row.status === 'paid' && left > 0 ? (
+                  <button
+                    className="table-action"
+                    onClick={() => openRefund(row)}
+                    title={`Queue a refund request for up to ${money(left)} of this order - finance approves it in the refunds table`}
+                  >
+                    Request refund {money(left)}
+                  </button>
+                ) : derived === 'refunded' ? (
+                  <span className="mono-note" style={{ fontSize: '11px', opacity: 0.6 }}>
+                    Fully refunded
+                  </span>
+                ) : derived === 'refund_in_flight' ? (
+                  <span className="mono-note" style={{ fontSize: '11px', opacity: 0.7 }}>
+                    Seats released · money at the bank
+                  </span>
+                ) : null}
+              </td>
+            </tr>
+          );
+        })}
       </DataTable>
 
       <SectionHead kicker="LEDGER" title="Refund requests" />
+      {refundRows.length ? (
+        <div className="adm-metrics" style={{ marginBottom: 16 }}>
+          <MetricCard
+            icon={Wallet}
+            label="Awaiting finance action"
+            value={String(refundStats.pendingCount)}
+            badge={refundStats.pendingCount ? `${money(refundStats.pendingPaise)} to confirm` : 'none'}
+            badgeTone={refundStats.pendingCount ? 'warn' : 'muted'}
+            note="Pending or failed requests the desk has to decide."
+          />
+          <MetricCard
+            icon={RefreshCw}
+            label="In flight at the gateway"
+            value={String(refundStats.processingCount)}
+            badge={
+              refundStats.processingCount
+                ? `${money(refundStats.processingPaise)} settling`
+                : 'none'
+            }
+            badgeTone={refundStats.processingCount ? 'warn' : 'muted'}
+            note="Seats already released; waiting on bank settlement."
+          />
+          <MetricCard
+            icon={IndianRupee}
+            label="Money returned"
+            value={money(refundStats.donePaise)}
+            badge={`${refundStats.doneCount} settled`}
+            badgeTone="good"
+            note="Confirmed settled refunds across this edition."
+          />
+          <MetricCard
+            icon={CreditCard}
+            label="Refunds on record"
+            value={String(refundRows.length)}
+            badge="all states"
+            badgeTone="muted"
+            note="Every request, including failed and cancelled ones."
+          />
+        </div>
+      ) : null}
       <DataTable
-        head={['Order', 'Amount', 'Reason', 'Status', 'Requested', 'Processed', 'Actions']}
+        head={['Refund', 'Participant', 'What was refunded', 'Amount', 'Reason', 'Status', 'Requested', 'Processed', 'Actions']}
         empty={!refundRows.length ? 'No refunds requested.' : null}
       >
-        {refundRows.map((row) => (
-          <tr key={row.id}>
-            <td className="mono-note">{row.orderId}</td>
-            <td>{money(row.amountPaise)}</td>
-            <td>
-              {row.reasonCode}
-              {row.reasonNote ? <div className="table-sub">{row.reasonNote}</div> : null}
-            </td>
-            <td>
-              <StatusBadge status={row.status} />
-            </td>
-            <td>{date(row.createdAt)}</td>
-            <td>{row.processedAt ? date(row.processedAt) : '-'}</td>
-            <td>
-              {row.status === 'pending' || row.status === 'failed' ? (
-                <button
-                  type="button"
-                  className="table-action"
-                  onClick={async () => {
-                    setMessage(null);
-                    try {
-                      const res = await adminApi.processRefund(editionId, row.id);
-                      const st = res.data?.status;
-                      setMessage({
-                        tone: 'success',
-                        text:
-                          st === 'processed'
-                            ? `Refund of ${money(row.amountPaise)} completed.`
-                            : `Refund of ${money(row.amountPaise)} initiated and processing.`,
-                      });
-                      await Promise.all([payments.reload(), refunds.reload()]);
-                    } catch (err) {
-                      setMessage({ tone: 'error', text: err.message });
-                    }
+        {refundRows.map((row) => {
+          const purpose = row.purposeLabel || row.purpose || 'Payment';
+          const orderLeft = Number(row.orderRemainingPaise) || 0;
+          return (
+            <tr key={row.id}>
+              <td>
+                <span className="mono-note" title={row.id}>
+                  {row.shortId || String(row.id).slice(0, 8)}
+                </span>
+                <div className="table-sub" title={row.orderId}>
+                  order {row.orderShortId || String(row.orderId || '').slice(0, 8)}
+                </div>
+              </td>
+              <td>
+                <b>{row.userName || 'Unknown payer'}</b>
+                <div className="table-sub">{row.userEmail}</div>
+                {row.userPhone ? <div className="table-sub">{row.userPhone}</div> : null}
+              </td>
+              <td>
+                <b>{purpose}</b>
+                {row.contextTitle ? <div className="table-sub">{row.contextTitle}</div> : null}
+                {row.contextNote ? (
+                  <div className="table-sub" style={{ opacity: 0.8 }}>
+                    {row.contextNote}
+                  </div>
+                ) : null}
+                {row.registrationNumber ? (
+                  <div className="table-sub" style={{ opacity: 0.8 }}>
+                    Reg {row.registrationNumber}
+                  </div>
+                ) : null}
+              </td>
+              <td>
+                <b>{money(row.amountPaise)}</b>
+                <div className="table-sub">
+                  of {money(row.orderAmountPaise)} order · {money(Number(row.orderRefundedPaise) || 0)} refunded
+                </div>
+                {orderLeft > 0 ? (
+                  <div className="table-sub" style={{ color: 'var(--adm-warn)' }}>
+                    {money(orderLeft)} still with the organiser
+                  </div>
+                ) : null}
+              </td>
+              <td>
+                <b>{row.reasonLabel || row.reasonCode}</b>
+                {row.reasonNote ? <div className="table-sub">{row.reasonNote}</div> : null}
+                <span
+                  className="mono-note"
+                  title="Internal reason code"
+                  style={{
+                    display: 'inline-block',
+                    marginTop: 3,
+                    padding: '1px 5px',
+                    borderRadius: 4,
+                    background: 'rgba(255,255,255,0.05)',
+                    fontSize: '10.5px',
                   }}
                 >
-                  Confirm &amp; Refund
-                </button>
-              ) : row.status === 'processing' ? (
-                <button
-                  type="button"
-                  className="table-action"
-                  onClick={async () => {
-                    setMessage(null);
-                    try {
-                      const res = await adminApi.processRefund(editionId, row.id);
-                      setMessage({
-                        tone: 'info',
-                        text: `Refund status: ${res.data?.status || 'processing'}.`,
-                      });
-                      await Promise.all([payments.reload(), refunds.reload()]);
-                    } catch (err) {
-                      setMessage({ tone: 'error', text: err.message });
-                    }
-                  }}
-                >
-                  Sync Status
-                </button>
-              ) : null}
-            </td>
-          </tr>
-        ))}
+                  {row.reasonCode}
+                </span>
+              </td>
+              <td>
+                {row.status === 'processed' ? (
+                  <Badge tone="good">settled</Badge>
+                ) : row.status === 'processing' ? (
+                  <Badge tone="warn">in flight</Badge>
+                ) : row.status === 'pending' ? (
+                  <Badge tone="warn">pending</Badge>
+                ) : row.status === 'failed' ? (
+                  <Badge tone="bad">failed</Badge>
+                ) : (
+                  <StatusBadge status={row.status} />
+                )}
+                {row.gatewayRefundId ? (
+                  <div className="table-sub mono-note" style={{ fontSize: '10.5px' }}>
+                    {row.gatewayRefundId}
+                  </div>
+                ) : null}
+                {row.status === 'pending' || row.status === 'processing' ? (
+                  <div className="table-sub" style={{ opacity: 0.8 }}>
+                    {row.ageHours != null
+                      ? row.ageHours < 1
+                        ? 'under an hour old'
+                        : `${row.ageHours}h old`
+                      : ''}
+                  </div>
+                ) : null}
+              </td>
+              <td style={{ whiteSpace: 'nowrap' }}>
+                {dateTime(row.createdAt)}
+                <div className="table-sub">
+                  {row.requestedByName
+                    ? `by ${row.requestedByName}`
+                    : 'by the participant / system'}
+                </div>
+              </td>
+              <td style={{ whiteSpace: 'nowrap' }}>
+                {row.processedAt ? dateTime(row.processedAt) : '-'}
+                {row.processedAt && row.approvedByName ? (
+                  <div className="table-sub">by {row.approvedByName}</div>
+                ) : null}
+              </td>
+              <td>
+                {row.status === 'pending' || row.status === 'failed' ? (
+                  <button
+                    type="button"
+                    className="table-action"
+                    disabled={busyRefundId === row.id}
+                    onClick={() => processRefundRow(row)}
+                  >
+                    {busyRefundId === row.id ? 'Working…' : 'Confirm & Refund'}
+                  </button>
+                ) : row.status === 'processing' ? (
+                  <button
+                    type="button"
+                    className="table-action"
+                    disabled={busyRefundId === row.id}
+                    onClick={() => processRefundRow(row)}
+                  >
+                    {busyRefundId === row.id ? 'Checking…' : 'Sync status'}
+                  </button>
+                ) : (
+                  <span className="table-sub">Settled</span>
+                )}
+              </td>
+            </tr>
+          );
+        })}
       </DataTable>
 
       <Sheet
@@ -4169,7 +4477,22 @@ export function AdminPayments() {
       >
         <p className="muted">
           {target?.userName} · {money(target?.amountPaise)} order
+          {target?.purposeLabel ? ` · ${target.purposeLabel}` : ''}
         </p>
+        {target?.seats?.length ? (
+          <div style={{ fontSize: '12.5px', marginBottom: '12px', lineHeight: 1.6 }}>
+            <div className="muted" style={{ marginBottom: 2 }}>
+              Seats on this order
+            </div>
+            {target.seats.map((seat, index) => (
+              <div key={`${seat.eventTitle}-${index}`} style={{ display: 'flex', gap: 8 }}>
+                <span style={{ opacity: 0.85 }}>{seat.eventTitle}</span>
+                <span className="muted">{money(seat.feePaise)}</span>
+                <span className="muted">· {seat.status}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
         {target?.refundedPaise > 0 ? (
           <div
             style={{
@@ -4217,6 +4540,23 @@ export function AdminPayments() {
             </select>
           </Field>
         </FieldGrid>
+        {target?.liveSeatCount > 0 &&
+        (target?.remainingPaise ?? 0) > 0 &&
+        Math.round(Number(form.amount || 0) * 100) >= (target?.remainingPaise ?? 0) ? (
+          <InlineMessage tone="warn">
+            Refunding the whole remaining {money(target?.remainingPaise ?? 0)} returns all the money on
+            this order, so the {target.liveSeatCount} seat
+            {target.liveSeatCount === 1 ? '' : 's'} still held on it are released and their tickets
+            revoked. Refund a smaller amount to keep the seats.
+          </InlineMessage>
+        ) : target?.liveSeatCount > 0 ? (
+          <InlineMessage tone="info">
+            A partial refund returns money only. The seat
+            {target.liveSeatCount === 1 ? '' : 's'} stay live. To cancel a seat and keep part of
+            its fee (a late cancellation, for example), use <b>Force Remove</b> on the Registrations
+            tab with a custom refund amount.
+          </InlineMessage>
+        ) : null}
         <Field label="Note">
           <input
             value={form.note}

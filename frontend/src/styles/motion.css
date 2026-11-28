@@ -1,0 +1,213 @@
+/* ---------------------------------------------------------------------------
+   Motion layer: global HUD, hero shapes, circular badges.
+   Everything here animates transform / opacity / clip-path only.
+--------------------------------------------------------------------------- */
+
+[data-mo='chars'],
+[data-mo='split'] {
+  visibility: hidden;
+}
+
+[data-mo='shutter'] > * {
+  visibility: hidden;
+}
+
+/* ---- global scroll HUD ---- */
+.mo-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+}
+
+.mo-hud__bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: rgba(226, 232, 240, 0.08);
+}
+
+.mo-hud__bar-fill {
+  display: block;
+  height: 100%;
+  width: 100%;
+  transform: scaleX(0);
+  transform-origin: left center;
+  background: linear-gradient(90deg, #f59e0b, #f472b6 60%, #a5b4fc);
+}
+
+.mo-hud__count {
+  position: absolute;
+  right: clamp(14px, 2vw, 28px);
+  bottom: clamp(14px, 2vw, 26px);
+  display: flex;
+  align-items: flex-start;
+  /* The avatar is the developer easter egg (5 taps -> portfolio): it needs
+     clicks even though the HUD layer itself is click-through. */
+  pointer-events: auto;
+}
+
+.mo-hud__pct-img {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: cover;
+  opacity: 0.4;
+  filter: grayscale(1);
+  cursor: pointer;
+  transition: opacity 0.3s ease, filter 0.3s ease;
+}
+
+.mo-hud__pct-img:hover {
+  opacity: 0.85;
+  filter: grayscale(0.2);
+}
+
+/* ---- circular badge ---- */
+.mo-badge {
+  position: relative;
+  display: block;
+  flex: none;
+}
+
+.mo-badge__svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.mo-badge__text {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 8.6px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  fill: rgba(226, 232, 240, 0.62);
+}
+
+/* ---- hero shape layer ---- */
+.mo-shapes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mo-shapes__item {
+  position: absolute;
+  will-change: transform;
+}
+
+.mo-shapes__item--star {
+  top: 14%;
+  right: 8%;
+  width: clamp(46px, 6vw, 92px);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.mo-shapes__item--glyph {
+  top: 22%;
+  left: 20%;
+  width: clamp(76px, 8.5vw, 136px);
+  opacity: 0.85;
+  filter: drop-shadow(0 0 14px rgba(245, 158, 11, 0.28));
+}
+
+.mo-shapes__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.mo-shapes__worm {
+  position: absolute;
+  left: -4%;
+  bottom: -6%;
+  width: 68%;
+  height: auto;
+  opacity: 0.82;
+}
+
+.mo-shapes__rocket {
+  filter: drop-shadow(0 0 8px rgba(245, 158, 11, 0.75));
+}
+
+/* ---- Dynamic tactile buttons, icons & containers ---- */
+.btn-machined,
+.px-about-pill-btn,
+.px-footer-cta-pill,
+.px-contact-channel-link {
+  transition:
+    transform 0.35s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.35s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.25s ease,
+    background-color 0.25s ease;
+}
+
+.btn-machined:hover,
+.px-about-pill-btn:hover,
+.px-footer-cta-pill:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(58, 164, 255, 0.18), 0 0 0 1px rgba(61, 242, 182, 0.28);
+}
+
+.btn-machined:active,
+.px-about-pill-btn:active,
+.px-footer-cta-pill:active {
+  transform: translateY(0) scale(0.98);
+}
+
+.btn-machined svg,
+.px-about-inline-link svg,
+.px-contact-channel-link svg,
+.px-footer-cta-circle svg {
+  transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-machined:hover svg,
+.px-about-inline-link:hover svg,
+.px-contact-channel-link:hover svg,
+.px-footer-cta-pill:hover .px-footer-cta-circle svg {
+  transform: translateX(3px);
+}
+
+.px-contact-channel-col {
+  transition:
+    transform 0.4s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.3s ease,
+    background-color 0.3s ease;
+}
+
+.px-contact-channel-col:hover {
+  transform: translateY(-3px);
+  border-color: rgba(61, 242, 182, 0.35);
+}
+
+@media (max-width: 767px) {
+  .mo-shapes__item--glyph,
+  .mo-shapes__worm {
+    display: none;
+  }
+
+  .mo-shapes__item--star {
+    top: 9%;
+    right: 7%;
+    width: 44px;
+  }
+
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-mo='chars'],
+  [data-mo='split'],
+  [data-mo='shutter'] > * {
+    visibility: visible;
+  }
+
+  .mo-hud__bar {
+    display: none;
+  }
+}

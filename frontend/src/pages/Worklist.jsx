@@ -25,6 +25,8 @@ import { payOrder } from '../lib/pay.js';
 import { useAuth } from '../lib/auth.jsx';
 import { useSite } from '../lib/site.jsx';
 import { date, money } from '../lib/format.js';
+import { gsap, useGSAP, prefersReducedMotion } from '../lib/motion.js';
+import { usePortalStagger } from '../lib/motion/portal.js';
 import {
   Badge,
   Button,
@@ -182,7 +184,7 @@ const PortalPlanCard = memo(function PortalPlanCard({
           <span>Details</span>
           <ArrowUpRight size={11} strokeWidth={2.2} aria-hidden="true" />
         </Link>
-        {canPay ? (
+        {canPay && !blocked ? (
           <button
             type="button"
             className="exc-action is-primary"
@@ -212,9 +214,10 @@ const PortalPlanCard = memo(function PortalPlanCard({
             className="exc-action is-primary"
             onClick={() => onToggle(row)}
             disabled={blocked || !canAdd}
+            title={blocked ? 'An active convention pass is required to add events' : undefined}
           >
-            <span>Add event</span>
-            <Plus size={11} strokeWidth={2.4} aria-hidden="true" />
+            <span>{blocked ? 'Pass required' : 'Add event'}</span>
+            {blocked ? null : <Plus size={11} strokeWidth={2.4} aria-hidden="true" />}
           </button>
         )}
       </div>
@@ -416,6 +419,30 @@ export function PortalWorklist() {
 
   const payload = data.data?.data;
   const rows = useMemo(() => payload?.rows || [], [payload]);
+
+  // Event cards cascade in once the worklist payload lands — tighter stagger
+  // than the default because the grid can hold dozens of cards.
+  usePortalStagger('.wl-plan-grid > *', [Boolean(payload)], { y: 16, stagger: 0.04, duration: 0.5 });
+
+  // The allowance meter fills with the house ease instead of snapping to its
+  // width. scaleX only — the CSS width stays the source of truth.
+  useGSAP(
+    () => {
+      if (!payload || prefersReducedMotion()) return;
+      const fills = gsap.utils.toArray('.wl-meter-bar i');
+      if (fills.length) {
+        gsap.from(fills, {
+          scaleX: 0,
+          transformOrigin: 'left center',
+          duration: 1.1,
+          ease: 'px-out',
+          stagger: 0.1,
+          clearProps: 'transform',
+        });
+      }
+    },
+    [Boolean(payload)],
+  );
   const allowance = payload?.allowance || {};
   const gate = payload?.gate || '';
   const policyAddon = policy?.addonRequiresPass;
@@ -712,15 +739,17 @@ export function PortalWorklist() {
       const body = result.data || {};
       await reloadAll();
       setRemoveRow(null);
-      if (body.refundedPaise > 0) {
+      if (body.refundPending || body.refundRequestedPaise > 0) {
+        // Nothing moves on its own: the desk approves the refund, then the
+        // money is returned. Say that instead of promising an automatic refund.
         setMessage({
           tone: 'success',
-          text: `Event cancelled and seat released. Your refund of ${money(body.refundedPaise)} will be processed once confirmed by the admin/finance desk.`,
+          text: `Event cancelled and seat released. A refund of ${money(body.refundRequestedPaise || removeRow.seat?.feePaise || 0)} is now waiting for admin approval — you are refunded after the admin approves it.`,
         });
       } else if (removeRow.seat?.feePaise > 0) {
         setMessage({
           tone: 'success',
-          text: 'Event cancelled and seat released. Any eligible refund will be processed once confirmed by the admin/finance desk.',
+          text: 'Event cancelled and seat released. Any eligible refund waits for admin approval — you are refunded after the admin approves it.',
         });
       } else {
         setMessage({ tone: 'success', text: 'Event removed. Your pass allowance is free again.' });
@@ -904,6 +933,8 @@ export function PortalWorklist() {
   if (data.error) return <ErrorBox error={data.error} onRetry={data.reload} />;
 
   const passBlocked = Boolean(gate);
+  const noActivePass = Boolean(policyAddon && payload?.passStatus !== 'active');
+  const cannotBuy = passBlocked || noActivePass;
 
   return (
     <>
@@ -941,7 +972,7 @@ export function PortalWorklist() {
           </Link>
         </InlineMessage>
       ) : null}
-      {!passBlocked && policyAddon && !payload?.passStatus ? (
+      {!passBlocked && noActivePass ? (
         <InlineMessage tone="info">
           A pass is needed before seats can be added.{' '}
           <Link to="/portal/registration" style={{ textDecoration: 'underline' }}>
@@ -1063,7 +1094,7 @@ export function PortalWorklist() {
                   key={row.eventId}
                   row={row}
                   selected={selected.includes(row.eventId)}
-                  blocked={passBlocked}
+                  blocked={cannotBuy}
                   busy={busy}
                   onToggle={toggle}
                   onPay={payRow}
@@ -1096,7 +1127,7 @@ export function PortalWorklist() {
                   key={row.eventId}
                   row={row}
                   selected={selected.includes(row.eventId)}
-                  blocked={passBlocked}
+                  blocked={cannotBuy}
                   busy={busy}
                   onToggle={toggle}
                   onPay={payRow}
@@ -1112,68 +1143,6 @@ export function PortalWorklist() {
             )}
           </div>
         </div>
-
-        {payload?.cancelledEvents?.length ? (
-          <div style={{ marginTop: 28, paddingTop: 20, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-            <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.08em', color: 'var(--dim)', marginBottom: 10 }}>
-              CANCELLED EVENTS &amp; REFUND STATUS
-            </div>
-            <div style={{ display: 'grid', gap: 10 }}>
-              {payload.cancelledEvents.map((ce) => {
-                const rf = ce.refund || { status: 'none', amountPaise: 0 };
-                const statusLabel =
-                  rf.status === 'processed'
-                    ? `✓ Refunded ${money(rf.amountPaise)}`
-                    : rf.status === 'processing'
-                      ? `⏳ Refund Processing (${money(rf.amountPaise)})`
-                      : rf.status === 'pending'
-                        ? `🕒 Refund Requested (${money(rf.amountPaise)}) — awaiting confirmation`
-                        : rf.status === 'failed'
-                          ? `⚠️ Refund Failed — finance desk reviewing`
-                          : ce.feePaise > 0
-                            ? 'Cancelled without refund'
-                            : 'Cancelled (₹0)';
-                const statusColor =
-                  rf.status === 'processed'
-                    ? '#4ade80'
-                    : rf.status === 'processing'
-                      ? '#38bdf8'
-                      : rf.status === 'pending'
-                        ? '#fbbf24'
-                        : rf.status === 'failed'
-                          ? '#f87171'
-                          : 'var(--dim)';
-                return (
-                  <div
-                    key={ce.registrationId}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: 12,
-                      flexWrap: 'wrap',
-                      padding: '10px 14px',
-                      borderRadius: 10,
-                      background: 'rgba(255,255,255,0.03)',
-                      border: '1px solid rgba(255,255,255,0.07)',
-                    }}
-                  >
-                    <div>
-                      <b>{ce.title}</b>
-                      <div style={{ fontSize: 12, color: 'var(--dim)', marginTop: 2 }}>
-                        {ce.cancelledBy === 'admin' ? 'Cancelled by admin' : 'Cancelled by you'}
-                        {ce.cancellationReason ? ` · ${ce.cancellationReason}` : ''}
-                      </div>
-                    </div>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: statusColor }}>
-                      {statusLabel}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        ) : null}
 
         {selected.length ? (
           <div className="wl-basket">
@@ -1337,9 +1306,9 @@ export function PortalWorklist() {
             </p>
             {removeRow.seat?.feePaise > 0 ? (
               <p className="wl-note" style={{ marginTop: 12 }}>
-                You paid <b>{money(removeRow.seat.feePaise)}</b> for this event. The money goes
-                back to your original payment method, less any charges stated in the refund
-                policy.
+                You paid <b>{money(removeRow.seat.feePaise)}</b> for this event. No money moves
+                now: the registration desk reviews the cancellation and approves the refund,
+                then the amount is returned to your original payment method.
               </p>
             ) : (
               <p className="wl-note" style={{ marginTop: 12 }}>

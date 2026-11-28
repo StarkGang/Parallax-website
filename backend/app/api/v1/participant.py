@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, current_context
 from app.core.config import get_settings
-from app.core.errors import AppError, Conflict, NotFound
+from app.core.errors import AppError, Conflict, NotFound, ValidationFailed
+from app.core.logging import get_logger
 from app.core.rate_limit import limiter, memory_limiter
 from app.db.session import get_db
 from app.models.commerce import Ticket
@@ -18,7 +19,6 @@ from app.schemas.participant import (
     CheckoutRequest,
     PassView,
     QuoteRequest,
-    SelectionUpdate,
     TeamCreate,
     TeamJoin,
 )
@@ -36,6 +36,8 @@ from app.services import (
 )
 
 router = APIRouter(prefix="/editions/{edition_id}", tags=["participant"])
+
+logger = get_logger("participant")
 
 
 async def _edition(db: AsyncSession, edition_id: uuid.UUID) -> ConventionEdition:
@@ -60,8 +62,6 @@ async def get_pass(
     user_pass = await pass_service.get_pass(db, ctx.user.id, edition.id)
     if user_pass is None:
         return {"data": None}
-    policy = await edition_service.current_policy(db, edition.id)
-    sel = await pass_service.selection_state(db, user_pass, policy)
     view = PassView(
         id=user_pass.id,
         edition_id=user_pass.edition_id,
@@ -70,50 +70,9 @@ async def get_pass(
         status=user_pass.status,
         lunch_days=user_pass.lunch_days or [],
         paid_at=edition_service.aware(user_pass.paid_at),
-        selection=sel,
         created_at=edition_service.aware(user_pass.created_at),
     )
     return {"data": view.model_dump(by_alias=True)}
-
-
-@router.put("/pass/selections", dependencies=[Depends(limiter("pass_selections", 60, 60))])
-async def update_selections(
-    edition_id: uuid.UUID,
-    payload: SelectionUpdate,
-    request: Request,
-    ctx: AuthContext = Depends(current_context),
-    db: AsyncSession = Depends(get_db),
-) -> dict:
-    edition = await _edition(db, edition_id)
-    # A released seat must be bookable in the same request that discovers it.
-    await college_service.maybe_enforce_lapsed_compliance(
-        db, edition_id=edition.id, request=request
-    )
-    blocked = await pass_service.pass_gate_blocked(db, ctx.user.id, edition.id)
-    if blocked:
-        raise Conflict(blocked, code="PASS_BLOCKED")
-    user_pass = await pass_service.get_pass(db, ctx.user.id, edition.id)
-    if user_pass is None:
-        raise NotFound("You do not have a pass for this edition.")
-    if user_pass.status != "active":
-        if user_pass.status == "suspended":
-            raise Conflict("Your convention pass has been suspended by the organisers.", code="PASS_BLOCKED")
-        raise Conflict(f"Your convention pass is {user_pass.status}. Event selection is closed.", code="PASS_BLOCKED")
-    policy = await edition_service.current_policy(db, edition.id)
-    sel, order = await pass_service.set_selections(
-        db, request, user_pass, payload.event_ids, policy
-    )
-    settings = get_settings()
-    if order is not None and not settings.payments_enabled and not settings.is_development:
-        raise AppError(
-            "Online payments are not configured. Contact the organisers.",
-            code="PAYMENTS_NOT_CONFIGURED",
-            status_code=503,
-        )
-    out_data = sel.model_dump(by_alias=True)
-    out_data["order"] = _team_payment_payload(order) if order is not None else None
-    await db.commit()
-    return {"data": out_data}
 
 
 @router.post("/registrations", dependencies=[Depends(limiter("addon_create", 20, 60))])
@@ -223,9 +182,13 @@ async def cancel_registration(
     ctx: AuthContext = Depends(current_context),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    await reg_service.cancel_registration(db, request, ctx.user.id, registration_id)
+    result = await reg_service.cancel_registration(
+        db, request, ctx.user.id, registration_id
+    )
     await db.commit()
-    return {"data": {"cancelled": True}}
+    # ``alreadyCancelled`` tells a repeat click apart from the cancellation
+    # that actually happened.
+    return {"data": result}
 
 
 # --------------------------------------------------------------------------- #
@@ -389,7 +352,7 @@ async def checkout_quote(
     quote = await db.get(EventQuote, payload.quote_id)
     if quote is None or quote.user_id != ctx.user.id or quote.edition_id != edition.id:
         raise NotFound("Quote not found.")
-    regs, order = await pricing_service.consume_quote(
+    regs, order, applied = await pricing_service.consume_quote(
         db, user_id=ctx.user.id, quote=quote
     )
     if order is not None and not settings.payments_enabled and not settings.is_development:
@@ -402,6 +365,10 @@ async def checkout_quote(
     body = {
         "data": {
             "quoteId": str(quote.id),
+            # False when the basket was already paid/consumed: a repeat click
+            # gets the same answer but says nothing new happened.
+            "applied": applied,
+            "alreadyApplied": not applied,
             "registrations": [v.model_dump(by_alias=True) for v in views],
             "order": (
                 {
@@ -539,13 +506,16 @@ async def join_team(
     await college_service.maybe_enforce_lapsed_compliance(
         db, edition_id=edition.id, request=request
     )
-    team = await team_service.join_team(
+    team, already_member = await team_service.join_team(
         db, request, ctx.user.id, edition, payload.invite_code
     )
     views = await team_service.serialize_teams(db, [team], ctx.user.id)
     payment = await team_service.pending_team_payment(db, team, ctx.user.id)
     await db.commit()
     data = views[0].model_dump(by_alias=True)
+    # A repeat join answers 200 as well; the flag is what tells them apart.
+    data["alreadyMember"] = already_member
+    data["applied"] = not already_member
     if payment is not None:
         data["payment"] = _team_payment_payload(payment)
     return {"data": data}
@@ -688,8 +658,26 @@ async def verify_payment(
 
     if order.status == "paid":
         return {"data": {"paid": True, "orderId": str(order.id)}}
+    # A terminal non-paid order must never be re-activated by a verify call:
+    # a refunded order's money is already back with the customer, and a failed
+    # order never captured. Only "created" (and the deferred "expired" case)
+    # may proceed to confirmation.
+    if order.status in ("refunded", "failed"):
+        raise ValidationFailed(
+            f"This order has already been {order.status} and cannot be verified."
+        )
 
     settings = get_settings()
+    # Without a gateway there is no signature to check, so a paid order must
+    # never be produced here unless mock payments are explicitly available.
+    # This used to mark any order paid in a deploy with payments switched off:
+    # a free ticket for anyone who called the endpoint.
+    if not settings.payments_enabled and not settings.mock_payments_available:
+        raise AppError(
+            "Online payment verification is not available in this environment.",
+            code="PAYMENTS_DISABLED",
+            status_code=422,
+        )
     if settings.payments_enabled:
         if not payment_service.verify_checkout_signature(
             order.gateway_order_id or "", payload.razorpay_payment_id, payload.razorpay_signature
@@ -710,6 +698,22 @@ async def verify_payment(
                 code="PAYMENT_NOT_CONFIRMED",
                 status_code=409,
             )
+    elif not settings.mock_payments_available:
+        # Payments are disabled and this is not a dev/mock environment: never
+        # trust a caller-supplied payment id (that would hand out a free pass).
+        raise ValidationFailed(
+            "Payment verification is not available. Use the mock payment endpoint in dev mode."
+        )
+
+    # An expired order is allowed to revive only after the gateway (or dev mock)
+    # has re-confirmed the amount and order id above. Log every revival.
+    if order.status == "expired":
+        logger.info(
+            "expired_order_revived",
+            order_id=str(order.id),
+            user_id=str(order.user_id),
+            amount_paise=order.amount_paise,
+        )
 
     await payment_service.mark_order_paid(
         db, order, transaction_id=payload.razorpay_payment_id

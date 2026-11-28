@@ -1,0 +1,76 @@
+.px-scroll-rocket {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.px-scroll-rocket__svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.px-scroll-rocket__hud {
+  position: fixed;
+  left: clamp(14px, 2vw, 28px);
+  bottom: clamp(14px, 2vw, 26px);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(7, 10, 18, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: rgba(226, 232, 240, 0.65);
+  text-transform: uppercase;
+}
+
+.px-scroll-rocket__hud b {
+  color: #3df2b6;
+  font-weight: 600;
+}
+
+.px-scroll-rocket__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3df2b6;
+  box-shadow: 0 0 8px #3df2b6;
+  animation: pxRocketPulse 1.8s ease-in-out infinite;
+}
+
+.px-scroll-rocket__sep {
+  opacity: 0.35;
+}
+
+@keyframes pxRocketPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.75);
+  }
+}
+
+@media (max-width: 767px) {
+  .px-scroll-rocket__hud {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .px-scroll-rocket {
+    display: none;
+  }
+}
+

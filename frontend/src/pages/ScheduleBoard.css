@@ -148,7 +148,14 @@
   letter-spacing: 0.12em;
   text-transform: uppercase;
   cursor: pointer;
-  transition: background 0.16s ease, color 0.16s ease;
+  transition:
+    background 0.35s cubic-bezier(0.16, 1, 0.3, 1),
+    color 0.35s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sched-day-tab:active {
+  transform: scale(0.96);
 }
 
 .sched-day-tab:hover {
@@ -262,13 +269,18 @@
   color: inherit;
   text-decoration: none;
   transition:
-    border-color 0.2s ease,
-    background 0.2s ease;
+    border-color 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    background 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .sched-block:hover {
   border-color: color-mix(in srgb, var(--tone) 42%, transparent);
   background: color-mix(in srgb, var(--tone) 16%, #0c0e14);
+  transform: translateY(-2px);
+  box-shadow: 0 14px 30px -18px rgba(0, 0, 0, 0.9);
+  z-index: 2;
 }
 
 .sched-block-time {
@@ -586,3 +598,32 @@
     transition: none;
   }
 }
+
+/* ---- Motion layer additions ---- */
+
+
+/* Agenda rows: slide-in landing + hover slide. */
+.sched-agenda-list li {
+  list-style: none;
+}
+
+.sched-agenda-row {
+  transition:
+    background 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sched-agenda-row:hover {
+  transform: translateX(4px);
+}
+
+.sched-agenda-row svg {
+  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sched-agenda-row:hover svg {
+  transform: translate(2px, -2px);
+}
+
+

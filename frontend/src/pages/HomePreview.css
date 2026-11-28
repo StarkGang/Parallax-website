@@ -14,17 +14,21 @@
   --px-mascot-h: clamp(320px, 41vh, 460px);
   --px-gap: clamp(20px, 2.6vw, 36px);
   padding: clamp(56px, 6vw, 84px) 6% clamp(220px, 28vh, 300px);
-  border-top: 1px solid rgba(120, 180, 230, 0.09);
-  background: #05080f;
+  /* Transparent + masked scene (below): the starfield continues behind the
+     section and the illustrated sky fades in/out instead of hard-cutting. */
+  background: transparent;
 }
 
-/* Background loop, shown as-is: no blur, no zoom. */
+/* Background loop, shown as-is: no blur, no zoom. Masked at both ends so the
+   scene dissolves into the starfield above and below instead of edge-cutting. */
 .px-stage-bg {
   position: absolute;
   inset: 0;
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 86%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 86%, transparent 100%);
 }
 
 .px-stage-bg img {
@@ -36,7 +40,8 @@
   display: block;
 }
 
-/* Only enough shade to seat the cards; the scene stays readable. */
+/* Only enough shade to seat the cards; the scene stays readable and the
+   starfield breathes through the softened top and bottom. */
 .px-stage-veil {
   position: absolute;
   inset: 0;
@@ -45,11 +50,11 @@
   background:
     linear-gradient(
       180deg,
-      rgba(3, 7, 13, 0.8) 0%,
-      rgba(3, 7, 13, 0.14) 16%,
-      rgba(3, 7, 13, 0.08) 54%,
-      rgba(3, 7, 13, 0.72) 88%,
-      rgba(3, 7, 13, 0.94) 100%
+      rgba(5, 8, 15, 0.72) 0%,
+      rgba(5, 8, 15, 0.1) 20%,
+      rgba(5, 8, 15, 0.06) 54%,
+      rgba(5, 8, 15, 0.4) 86%,
+      rgba(5, 8, 15, 0.66) 100%
     ),
     radial-gradient(130% 95% at 50% 42%, rgba(2, 6, 12, 0) 48%, rgba(2, 6, 12, 0.38) 100%);
 }

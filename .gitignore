@@ -9,6 +9,7 @@ dist/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+ss/
 
 # Python & virtual environments
 .venv/
@@ -127,3 +128,12 @@ render.html
 AUDIT*.md
 frontend/public/x.html
 audit/
+DONE.md
+SMARTAUDIT.MD
+
+# Local change logs
+CHANGE2.md
+deadcode/
+ss/
+reference/
+purger/

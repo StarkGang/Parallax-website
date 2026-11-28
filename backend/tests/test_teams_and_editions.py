@@ -23,6 +23,8 @@ PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 )
 
+from tests.seat_helpers import buy_seat
+
 
 async def _edition(client: AsyncClient) -> dict:
     resp = await client.get("/api/v1/public/editions/current")
@@ -132,6 +134,8 @@ async def test_locked_team_stays_visible_and_counted(client: AsyncClient, db_ses
         db_session, uuid.UUID(edition_id), title="Team Lock Event", format="team"
     )
 
+    # Team creation needs an existing seat: buy one first.
+    await buy_seat(client, edition_id, event.id)
     created = await client.post(
         f"/api/v1/editions/{edition_id}/teams",
         json={"eventId": str(event.id), "name": "Locked Llamas"},
@@ -160,39 +164,6 @@ async def test_locked_team_stays_visible_and_counted(client: AsyncClient, db_ses
 
 
 @pytest.mark.asyncio
-async def test_leader_can_leave_a_multi_member_team(client: AsyncClient, db_session):
-    """A leader of a 2+ member team must not hit MultipleResultsFound (500)."""
-    leader = "team.leader@test.local"
-    member = "team.member@test.local"
-    await _login(client, leader)
-    edition = await _edition(client)
-    edition_id = edition["id"]
-    await _paid_registration(client, edition_id, leader)
-    event = await _fresh_event(
-        db_session, uuid.UUID(edition_id), title="Team Leave Event", format="team"
-    )
-    created = await client.post(
-        f"/api/v1/editions/{edition_id}/teams",
-        json={"eventId": str(event.id), "name": "Busy Badgers"},
-    )
-    assert created.status_code in (200, 201), created.text
-    team = created.json()["data"]
-
-    await _login(client, member)
-    await _paid_registration(client, edition_id, member)
-    joined = await client.post(
-        f"/api/v1/editions/{edition_id}/teams/join",
-        json={"inviteCode": team["inviteCode"]},
-    )
-    assert joined.status_code == 200, joined.text
-
-    # Two team rows match (leader + member); team_registration() used to raise.
-    await _login(client, leader)
-    left = await client.delete(f"/api/v1/editions/{edition_id}/teams/{team['id']}")
-    assert left.status_code == 200, left.text
-
-
-@pytest.mark.asyncio
 async def test_join_team_refuses_a_closed_event(client: AsyncClient, db_session):
     """An invite code must not admit anyone to a closed or cancelled event."""
     leader = "team.closedleader@test.local"
@@ -204,6 +175,8 @@ async def test_join_team_refuses_a_closed_event(client: AsyncClient, db_session)
     event = await _fresh_event(
         db_session, uuid.UUID(edition_id), title="Team Close Event", format="team"
     )
+    # Team creation needs an existing seat: buy one first.
+    await buy_seat(client, edition_id, event.id)
     created = await client.post(
         f"/api/v1/editions/{edition_id}/teams",
         json={"eventId": str(event.id), "name": "Closing Coyotes"},

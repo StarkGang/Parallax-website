@@ -136,6 +136,13 @@ class Settings(BaseSettings):
     dev_admin_email: str = "owner@parallax.local"
     dev_participant_email: str = "participant@parallax.local"
 
+    # Cron / automation secret for maintenance routes that must be callable by a
+    # scheduler (which holds no user session). Send it as `X-Cron-Token: <value>`.
+    # Compared constant-time; when unset, maintenance routes fall back to the
+    # staff permission they always required. Generate one with:
+    #   python -c "import secrets; print(secrets.token_urlsafe(32))"
+    maintenance_cron_token: str | None = None
+
     # Google OAuth (optional)
     google_client_id: str | None = None
     google_client_secret: str | None = None

@@ -154,21 +154,22 @@ async def serialize_registrations(
             )
             txn = res.scalars().first()
         paid_at = order.paid_at if order is not None and order.paid_at else (txn.captured_at if txn else None)
-        # A per-team entry is paid once by whoever created it. The joiner's
-        # event stays on their list, but the money belongs on the payer's bill.
+        # Each registration pays for its own seat: the payer is the order's
+        # owner. There is no team-level payer any more.
         billable = int(r.fee_paise or 0) > 0
-        covered_by_team = bool(
-            team is not None and team.order_id is not None and not billable
-        )
-        payer_id = None
-        if covered_by_team:
-            payer_id = getattr(team, "paid_by_user_id", None)
-        elif order is not None:
-            payer_id = order.user_id
+        payer_id = order.user_id if order is not None else None
 
         refund_status, refunded_paise = reg_refund_info.get(r.id, (None, 0))
         if order is not None and order.status == "refunded" and billable:
-            refund_status = "processed"
+            # The seat is released as soon as the refund is issued, but the bank
+            # may still be moving the money. The attendee must see the same
+            # truth the finance desk sees: "processing" until the refund is
+            # actually settled, then "processed".
+            unsettled = any(
+                rf.status in ("pending", "processing")
+                for rf in refunds_by_order.get(order.id, [])
+            )
+            refund_status = "processing" if unsettled else "processed"
             refunded_paise = int(r.fee_paise or 0)
 
         items.append(
@@ -201,13 +202,7 @@ async def serialize_registrations(
                 refund_status=refund_status,
                 refunded_paise=refunded_paise,
                 billable=billable,
-                billing_role=(
-                    "payer"
-                    if billable
-                    else "team_covered"
-                    if covered_by_team
-                    else "self"
-                ),
+                billing_role=("payer" if billable else "self"),
                 payer_user_id=payer_id,
             )
         )
@@ -399,12 +394,18 @@ async def cancel_registration(
     user_id: uuid.UUID,
     registration_id: uuid.UUID,
     reason: str | None = None,
-) -> None:
+) -> dict[str, bool]:
+    """Cancel one seat, and say whether this call is what cancelled it.
+
+    A repeat cancel used to answer 200 as if it had done something, so a client
+    (or a support agent reading the screen) could not tell an applied action
+    from an already-applied one.
+    """
     reg = await get_registration(db, registration_id)
     if reg.user_id != user_id:
         raise NotFound("Registration not found.")
     if reg.status == "cancelled":
-        return
+        return {"cancelled": True, "alreadyCancelled": True, "applied": False}
     if reg.team_id is not None:
         team = await db.get(Team, reg.team_id)
         if team is not None and team.status == "locked":
@@ -450,35 +451,25 @@ async def cancel_registration(
     reg.cancellation_reason = reason or "Cancelled by attendee"
     await revoke_for_registration(db, reg.id)
     # Close the unpaid checkout for this seat; otherwise it stayed payable and
-    # a late payment re-confirmed the cancelled booking.
-    if reg.order_id is not None:
-        order = await db.get(PaymentOrder, reg.order_id)
-        if order is not None and order.status == "created":
-            order.status = "expired"
-        if (
-            order is not None
-            and order.status == "paid"
-            and reg.fee_paise > 0
-            and refundable
-        ):
+    # a late payment re-confirmed the cancelled booking. Only expire a shared
+    # order when no other live seat still needs it.
+    order = await db.get(PaymentOrder, reg.order_id) if reg.order_id is not None else None
+    from app.services.payments import expire_order_if_unshared
+
+    await expire_order_if_unshared(
+        db, reg.order_id, exclude_registration_id=reg.id
+    )
+    if (
+        order is not None
+        and order.status == "paid"
+        and reg.fee_paise > 0
+        and refundable
+    ):
             from app.models.commerce import Refund as RefundRow
 
-            # A ``per_team`` order belongs to the team. If teammates are still
-            # on a team that survives this cancellation, the fee stays with
-            # them instead of being handed back to the leaver.
+            # Each seat carries its own order now; refund this registration's
+            # own share. There is no team-level order to share.
             shared_with_team = False
-            if reg.team_id is not None:
-                team = await db.get(Team, reg.team_id)
-                if team is not None and team.order_id == order.id:
-                    remaining = (
-                        await db.execute(
-                            select(func.count(TeamMember.id)).where(
-                                TeamMember.team_id == team.id,
-                                TeamMember.user_id != reg.user_id,
-                            )
-                        )
-                    ).scalar() or 0
-                    shared_with_team = remaining > 0
             if not shared_with_team:
                 already_committed = int(
                     (
@@ -491,7 +482,9 @@ async def cancel_registration(
                     ).scalar()
                     or 0
                 )
-                available = max(0, int(order.amount_paise) - already_committed)
+                from app.services.payments import refundable_basis
+
+                available = max(0, refundable_basis(order) - already_committed)
                 refund_amt = min(int(reg.fee_paise), available)
                 if refund_amt > 0:
                     db.add(
@@ -546,23 +539,23 @@ async def cancel_registration(
         db, user_id=user_id, edition_id=reg.edition_id, event_id=reg.event_id
     )
     await db.flush()
+    return {"cancelled": True, "alreadyCancelled": False, "applied": True}
 
 
-async def expire_reservations(db: AsyncSession) -> int:
+async def expire_reservations(
+    db: AsyncSession, *, edition_id: uuid.UUID | None = None
+) -> int:
     from sqlalchemy import update
 
     now = datetime.now(UTC)
-    expired_ids = list(
-        (
-            await db.execute(
-                select(Registration.id).where(
-                    Registration.status == "reserved",
-                    Registration.reservation_expires_at.is_not(None),
-                    Registration.reservation_expires_at < now,
-                )
-            )
-        ).scalars()
+    stmt = select(Registration.id).where(
+        Registration.status == "reserved",
+        Registration.reservation_expires_at.is_not(None),
+        Registration.reservation_expires_at < now,
     )
+    if edition_id is not None:
+        stmt = stmt.where(Registration.edition_id == edition_id)
+    expired_ids = list((await db.execute(stmt)).scalars())
     if not expired_ids:
         return 0
 

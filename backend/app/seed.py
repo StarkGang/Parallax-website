@@ -9,6 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.permissions import Role
+
+import logging
+
+logger = logging.getLogger("app.seed")
 from app.models.edition import (
     Announcement,
     ConventionEdition,
@@ -436,15 +440,12 @@ async def seed_if_empty(db: AsyncSession) -> None:
             edition_id=edition.id,
             version=1,
             is_current=True,
-            pass_price_paise=50000,
             included_event_count=3,
             lunch_included_days=["day1", "day2"],
-            included_selection_mode="up_to",
             included_value_cap_paise=45000,
             cap_inclusive=True,
             addon_requires_pass=True,
             team_members_require_pass=True,
-            team_fee_basis_default="per_participant",
             hold_minutes=15,
             selection_change_deadline=datetime(2027, 1, 8, 18, 0, tzinfo=UTC),
             refund_rules={"allowed": True, "deadlineHours": 48},
@@ -561,6 +562,18 @@ async def seed_if_empty(db: AsyncSession) -> None:
         or settings.dev_admin_email
         or "owner@parallax.local"
     ).strip().lower()
+
+    # Outside development a super_admin must never be created from a default
+    # address: a dormant well-known owner account is a standing privilege the
+    # operator did not ask for. Fail closed - log and skip - unless the
+    # deployment explicitly named its owner.
+    if settings.is_production and not settings.bootstrap_owner_email:
+        logger.warning(
+            "seed_owner_skipped_no_bootstrap_email",
+            hint="Set BOOTSTRAP_OWNER_EMAIL to provision the owner account.",
+        )
+        await db.commit()
+        return
 
     existing_owner = (
         await db.execute(select(User).where(User.email_normalized == admin_email))

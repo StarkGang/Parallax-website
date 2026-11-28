@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowUpRight, CalendarDays, MapPin } from 'lucide-react';
+import { gsap, useGSAP, prefersReducedMotion } from '../lib/motion.js';
 import HudFrame from "../components/HudFrame.jsx";
 import { mascotSay } from "../components/mascot/mascotSay.js";
 import "./ScheduleBoard.css";
@@ -84,6 +85,119 @@ function layout(items) {
 export default function ScheduleBoard({ days, loading = false }) {
   const [selectedDay, setSelectedDay] = useState("all");
   const [selectedCat, setSelectedCat] = useState("all");
+  const boardRef = useRef(null);
+
+  // Head choreography — once per mount.
+  useGSAP(
+    () => {
+      const board = boardRef.current;
+      if (!board || prefersReducedMotion() || loading) return;
+      const head = board.querySelector('.sched-head');
+      if (!head) return;
+
+      gsap.from(head.children, {
+        y: 18,
+        autoAlpha: 0,
+        duration: 0.6,
+        ease: 'px-out',
+        stagger: 0.08,
+        clearProps: 'transform,opacity,visibility',
+      });
+    },
+    { scope: boardRef, dependencies: [loading] },
+  );
+
+  // Session blocks pop in a chronological wave — delay derived from each
+  // block's own start time, so the day "lights up" morning → evening.
+  useGSAP(
+    () => {
+      const board = boardRef.current;
+      if (!board || prefersReducedMotion() || loading) return;
+
+      const blocks = board.querySelectorAll('.sched-block');
+      if (blocks.length) {
+        const starts = Array.from(blocks).map((el) => Number(el.dataset.start) || 0);
+        const min = Math.min(...starts);
+        const span = Math.max(1, Math.max(...starts) - min);
+        gsap.fromTo(
+          blocks,
+          { y: 16, scale: 0.92, autoAlpha: 0 },
+          {
+            y: 0,
+            scale: 1,
+            autoAlpha: 1,
+            duration: 0.5,
+            ease: 'px-out',
+            delay: (i, el) => ((Number(el.dataset.start) || 0) - min) / span * 0.4,
+            stagger: { each: 0.035, from: 'start' },
+            overwrite: 'auto',
+            clearProps: 'transform,opacity,visibility',
+          },
+        );
+      }
+
+      const dayHeads = board.querySelectorAll('.sched-day-head');
+      if (dayHeads.length) {
+        gsap.from(dayHeads, {
+          y: 10,
+          autoAlpha: 0,
+          duration: 0.45,
+          ease: 'px-out',
+          stagger: 0.06,
+          clearProps: 'transform,opacity,visibility',
+        });
+      }
+
+      // Hour gutter labels cascade down the timeline.
+      const gutter = board.querySelectorAll('.sched-gutter-label');
+      if (gutter.length) {
+        gsap.from(gutter, {
+          x: -10,
+          autoAlpha: 0,
+          duration: 0.4,
+          ease: 'px-out',
+          stagger: 0.04,
+          clearProps: 'transform,opacity,visibility',
+        });
+      }
+
+      // The plain-text agenda below the grid: rows slide in one by one.
+      const rows = board.querySelectorAll('.sched-agenda-list li');
+      if (rows.length) {
+        gsap.from(rows, {
+          x: -22,
+          autoAlpha: 0,
+          duration: 0.5,
+          ease: 'px-out',
+          stagger: 0.05,
+          scrollTrigger: { trigger: rows[0], start: 'top 90%', once: true },
+          clearProps: 'transform,opacity,visibility',
+        });
+      }
+    },
+    { scope: boardRef, dependencies: [loading, selectedDay, selectedCat, days] },
+  );
+
+  // Legend chips: a small pop on every filter click.
+  useEffect(() => {
+    const board = boardRef.current;
+    if (!board || prefersReducedMotion()) return undefined;
+
+    const onChipClick = (event) => {
+      const chip = event.target.closest('.sched-legend-chip, .sched-day-tab');
+      if (!chip) return;
+      gsap.fromTo(
+        chip,
+        { scale: 0.92 },
+        { scale: 1, duration: 0.45, ease: 'elastic.out(1, 0.55)', overwrite: 'auto', clearProps: 'transform' },
+      );
+    };
+    board.addEventListener('click', onChipClick);
+
+    return () => {
+      board.removeEventListener('click', onChipClick);
+    };
+  }, []);
 
   const model = useMemo(() => {
     const parsedDays = (days || []).map((day, index) => {
@@ -143,6 +257,7 @@ export default function ScheduleBoard({ days, loading = false }) {
       : "To be announced";
 
   return (
+    <div ref={boardRef}>
     <HudFrame as="section" className="sched-board" aria-label="Convention timetable">
       {loading ? (
         <div className="sched-boot-overlay" role="status" aria-label="Loading schedule">
@@ -238,6 +353,7 @@ export default function ScheduleBoard({ days, loading = false }) {
                         key={item.id}
                         to={`/events/${item.slug}`}
                         className={`sched-block tone-${toneFor(item.category || item.title)}`}
+                        data-start={item.start}
                         onPointerEnter={() => mascotSay(scheduleHoverLine(item))}
                         style={{
                           top: `${top}px`,
@@ -337,5 +453,6 @@ export default function ScheduleBoard({ days, loading = false }) {
         <span className="sched-foot-note">Times are live · tap any session for details</span>
       </footer>
     </HudFrame>
+    </div>
   );
 }

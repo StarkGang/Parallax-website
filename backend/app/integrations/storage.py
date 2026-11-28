@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import hmac
+import os
 import time
 import uuid
 from pathlib import Path
@@ -27,9 +28,49 @@ class Storage(Protocol):
     def public_url(self, key: str) -> str: ...
 
 
+def _is_serverless() -> bool:
+    return bool(os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
+
+
+def _storage_unavailable() -> AppError:
+    """A deployment that cannot store files must say so, not return a 500."""
+    return AppError(
+        "File storage is not configured for this deployment. Set SUPABASE_URL and "
+        "SUPABASE_SERVICE_ROLE_KEY (or the S3 settings) and redeploy.",
+        code="STORAGE_NOT_CONFIGURED",
+        status_code=503,
+    )
+
+
+class UnavailableStorage:
+    """Used when the only backend left is a filesystem we cannot write to.
+
+    Vercel's filesystem is read-only outside /tmp, so the local backend turned
+    every document upload into a 500 with an opaque OSError.
+    """
+
+    async def put(self, key: str, data: bytes, content_type: str) -> str:
+        raise _storage_unavailable()
+
+    async def get(self, key: str) -> bytes:
+        raise _storage_unavailable()
+
+    async def delete(self, key: str) -> None:
+        raise _storage_unavailable()
+
+    async def signed_url(self, key: str, ttl_seconds: int | None = None, expires_in: int | None = None) -> str:
+        raise _storage_unavailable()
+
+    def public_url(self, key: str) -> str:
+        raise _storage_unavailable()
+
+
 def _local_root() -> Path:
     root = Path("var/private")
-    root.mkdir(parents=True, exist_ok=True)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise _storage_unavailable() from exc
     return root
 
 
@@ -46,44 +87,70 @@ def verify_local_signature(key: str, expires: int, signature: str) -> bool:
     return hmac.compare_digest(local_signature(key, expires), signature)
 
 
+def _clean_key(key: str) -> str:
+    """Normalise a storage key and refuse anything that could escape the root.
+
+    Keys are server-generated today, but a future caller passing user-derived
+    text must not turn `../../etc` into a filesystem write outside `var/`.
+    """
+    clean_key = key.lstrip("/\\")
+    parts = [part for part in clean_key.replace("\\", "/").split("/") if part]
+    if any(part in ("..", ".") for part in parts):
+        raise AppError(
+            "Invalid storage key.", code="STORAGE_KEY_INVALID", status_code=400
+        )
+    return "/".join(parts)
+
+
 class LocalStorage:
     """Local filesystem storage: zero-configuration, ideal for local dev and automated tests."""
 
     def __init__(self, root: Path | str | None = None, base_dir: Path | str | None = None) -> None:
         r = root or base_dir
         self.root = Path(r) if r else _local_root()
-        self.root.mkdir(parents=True, exist_ok=True)
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise _storage_unavailable() from exc
 
     async def put(self, key: str, data: bytes, content_type: str) -> str:
-        clean_key = key.lstrip("/\\")
+        clean_key = _clean_key(key)
         target = self.root / clean_key
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        except OSError as exc:
+            # Read-only or full filesystem: report a configuration problem
+            # instead of leaking an OSError to the participant as a 500.
+            raise _storage_unavailable() from exc
         return clean_key
 
     async def get(self, key: str) -> bytes:
-        clean_key = key.lstrip("/\\")
+        clean_key = _clean_key(key)
         target = self.root / clean_key
         if not target.exists():
             raise FileNotFoundError(f"File {clean_key} not found")
-        return target.read_bytes()
+        try:
+            return target.read_bytes()
+        except OSError as exc:
+            raise _storage_unavailable() from exc
 
     async def delete(self, key: str) -> None:
-        clean_key = key.lstrip("/\\")
+        clean_key = _clean_key(key)
         target = self.root / clean_key
         if target.exists():
             target.unlink()
 
     async def signed_url(self, key: str, ttl_seconds: int | None = None, expires_in: int | None = None) -> str:
         ttl_seconds = ttl_seconds or expires_in
-        clean_key = key.lstrip("/\\")
+        clean_key = _clean_key(key)
         ttl = ttl_seconds or get_settings().signed_url_ttl_seconds
         expires = int(time.time()) + ttl
         signature = local_signature(clean_key, expires)
         return f"/api/v1/public/documents/{clean_key}?expires={expires}&signature={signature}"
 
     def public_url(self, key: str) -> str:
-        clean_key = key.lstrip("/\\")
+        clean_key = _clean_key(key)
         return f"/api/v1/public/documents/{clean_key}"
 
 
@@ -278,6 +345,9 @@ def get_storage() -> Storage:
         return SupabaseStorage()
     if settings.storage_configured:
         return S3Storage()
+    if _is_serverless():
+        logger.error("storage_unconfigured_on_serverless")
+        return UnavailableStorage()
     return LocalStorage()
 
 
@@ -293,6 +363,9 @@ def get_document_storage() -> Storage:
         return SupabaseStorage(bucket=settings.supabase_document_bucket, private=True)
     if backend == "s3" and settings.storage_configured:
         return S3Storage()
+    if backend != "local" and _is_serverless():
+        logger.error("document_storage_unconfigured_on_serverless")
+        return UnavailableStorage()
     return LocalStorage()
 
 

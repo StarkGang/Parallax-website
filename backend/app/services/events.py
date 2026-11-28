@@ -167,7 +167,6 @@ async def serialize_events(
                 base_value_paise=e.base_value_paise,
                 included_eligible=e.included_eligible,
                 addon_price_paise=e.addon_price_paise,
-                addon_charge_basis=e.addon_charge_basis,
                 capacity=e.capacity,
                 seats_left=seats_left,
                 status=e.status,
@@ -286,7 +285,6 @@ async def public_event(
         ),
         registration_opens_at=_aware(row.registration_opens_at),
         registration_closes_at=_aware(row.registration_closes_at),
-        team_fee_basis=row.team_fee_basis,
     )
 
 
@@ -494,7 +492,10 @@ async def close_event(
             await db.execute(
                 select(Registration).where(
                     Registration.event_id == event.id,
-                    Registration.status.in_(["confirmed", "reserved"]),
+                    # ``pending`` seats (approval-required events) are held seats
+                    # too; leaving them behind kept a live registration and a
+                    # roster row for an event that no longer runs.
+                    Registration.status.in_(["confirmed", "reserved", "pending"]),
                 )
             )
         ).scalars()
@@ -528,8 +529,6 @@ async def close_event(
         ).scalars()
     )
     for team in event_teams:
-        if team.order_id is not None:
-            order_ids.append(team.order_id)
         team.status = "disbanded"
         team.formation_state = "disbanded"
         await db.execute(delete(TeamMember).where(TeamMember.team_id == team.id))
@@ -556,8 +555,15 @@ async def close_event(
             .scalars()
             .one()
         ) or 0
-        seat_total = order_reg_fees.get(order.id, int(order.amount_paise))
-        remaining = min(seat_total, max(0, int(order.amount_paise) - int(already)))
+        from app.services.payments import refundable_basis
+
+        # The service charge stays with the organisers, so a closed event can
+        # only queue the refundable part of each order.
+        seat_total = min(
+            order_reg_fees.get(order.id, 0) or refundable_basis(order),
+            refundable_basis(order),
+        )
+        remaining = min(seat_total, max(0, refundable_basis(order) - int(already)))
         if remaining <= 0:
             continue
         db.add(
@@ -633,6 +639,54 @@ async def _notify_closed_event(
         )
 
 
+async def _notify_event_updated(
+    db: AsyncSession, event: Event, changed_bits: list[str]
+) -> None:
+    """Tell each attendee with a live seat that the event changed.
+
+    Only attendees who hold a confirmed, reserved or pending seat are told. A
+    text-only edit sends nothing.
+    """
+    from app.models.registration import CollegeRegistration
+    from app.services.college_registrations import notify
+
+    regs = list(
+        (
+            await db.execute(
+                select(Registration).where(
+                    Registration.event_id == event.id,
+                    Registration.status.in_(["confirmed", "reserved", "pending"]),
+                )
+            )
+        ).scalars()
+    )
+    if not regs:
+        return
+    what = ", ".join(changed_bits)
+    for user_id in dict.fromkeys(r.user_id for r in regs):
+        row = (
+            await db.execute(
+                select(CollegeRegistration).where(
+                    CollegeRegistration.user_id == user_id,
+                    CollegeRegistration.edition_id == event.edition_id,
+                )
+            )
+        ).scalars().first()
+        if row is None:
+            continue
+        await notify(
+            db,
+            row,
+            "event_updated",
+            title=f"{event.title} was updated",
+            values={
+                "event": event.title,
+                "change": what,
+                "reason": f"The organisers changed {what}.",
+            },
+        )
+
+
 async def upsert_event(
     db: AsyncSession,
     request: Request,
@@ -678,6 +732,9 @@ async def upsert_event(
 
     old_base_value = event.base_value_paise
     old_addon_price = event.addon_price_paise
+    old_starts_at = event.starts_at
+    old_ends_at = event.ends_at
+    old_venue_room = event.venue_room
 
     for field in [
         "category_id",
@@ -694,8 +751,6 @@ async def upsert_event(
         "base_value_paise",
         "included_eligible",
         "addon_price_paise",
-        "addon_charge_basis",
-        "team_fee_basis",
         "capacity",
         "capacity_unit",
         "starts_at",
@@ -715,7 +770,6 @@ async def upsert_event(
             val = payload[field]
             if field == "venue_room" and val is None:
                 val = ""
-            elif field == "team_fee_basis" and not val:
                 val = "per_participant"
             setattr(event, field, val)
 
@@ -761,6 +815,20 @@ async def upsert_event(
             )
         )
 
+    # A change to the date, venue or price after sales affects attendees who
+    # already hold a seat. Tell each one what changed. Text-only edits send
+    # nothing.
+    if event_id:
+        changed_bits = []
+        if old_starts_at != event.starts_at or old_ends_at != event.ends_at:
+            changed_bits.append("the date or time")
+        if old_venue_room != event.venue_room:
+            changed_bits.append("the venue")
+        if old_base_value != event.base_value_paise or old_addon_price != event.addon_price_paise:
+            changed_bits.append("the price")
+        if changed_bits:
+            await _notify_event_updated(db, event, changed_bits)
+
     await record(
         db,
         request,
@@ -798,8 +866,6 @@ async def event_admin_payload(db: AsyncSession, event: Event) -> dict[str, Any]:
         "baseValuePaise": event.base_value_paise,
         "includedEligible": event.included_eligible,
         "addonPricePaise": event.addon_price_paise,
-        "addonChargeBasis": event.addon_charge_basis,
-        "teamFeeBasis": event.team_fee_basis,
         "capacity": event.capacity,
         "capacityUnit": event.capacity_unit,
         "status": event.status,

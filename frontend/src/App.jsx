@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Link,
   Navigate,
@@ -12,7 +12,9 @@ import { ArrowUpRight, LogIn, Menu, X } from 'lucide-react';
 import { useAuth } from './lib/auth.jsx';
 import { useSite } from './lib/site.jsx';
 import { AppErrorBoundary, Button, ErrorBox, Loading } from './components/ui.jsx';
-import { initSmoothScroll } from './lib/motion.js';
+import { initSmoothScroll, prefersReducedMotion } from './lib/motion.js';
+import { initButtonMicroInteractions } from './lib/motion/buttons.js';
+import ScrollHud from './components/ScrollHud.jsx';
 import { SamaritanBootLoader } from './components/SamaritanBootLoader.jsx';
 import { StatePage } from './components/StatePages.jsx';
 import MascotProvider from './components/mascot/MascotProvider.jsx';
@@ -129,8 +131,43 @@ const ISTE = `${import.meta.env.BASE_URL}images/Parallax Brochure Design Assets/
 
 function ScrollToTop() {
   const { pathname } = useLocation();
-  useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'instant' });
+  useLayoutEffect(() => {
+    // Every route and portal-tab switch starts at the top. The reset runs in a
+    // layout effect — synchronously, BEFORE the browser paints the new page —
+    // so the swap never shows a jump or a smooth-scroll sweep from the old
+    // position. Routed through Lenis when it owns the scroll so the two never
+    // disagree about the position.
+    const lenis = window.__lenis;
+    if (lenis) lenis.scrollTo(0, { immediate: true, force: true });
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+}
+
+/**
+ * Public-route content ease-in. The portal eases its own column in (see
+ * PortalLayout); everywhere else the page content fades up as one block so a
+ * navbar switch reads as a smooth arrival instead of a hard cut. Opacity-only
+ * (no transform) so no `position: fixed` child is ever re-parented, and it
+ * skips the portal/admin surfaces that run their own choreography.
+ */
+function RouteEnter() {
+  const { pathname } = useLocation();
+  const firstRun = useRef(true);
+  useLayoutEffect(() => {
+    if (firstRun.current) {
+      firstRun.current = false;
+      return;
+    }
+    if (prefersReducedMotion()) return;
+    if (pathname.startsWith('/portal') || pathname.startsWith('/manage')) return;
+    const main = document.getElementById('main');
+    if (!main || typeof main.animate !== 'function') return;
+    const anim = main.animate([{ opacity: 0.4 }, { opacity: 1 }], {
+      duration: 340,
+      easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+    });
+    return () => anim.cancel();
   }, [pathname]);
   return null;
 }
@@ -229,6 +266,7 @@ export default function App() {
 
   useEffect(() => {
     const destroyLenis = initSmoothScroll();
+    initButtonMicroInteractions();
     return () => {
       if (typeof destroyLenis === 'function') destroyLenis();
     };
@@ -366,6 +404,7 @@ export default function App() {
     <>
       {!chromeHidden ? <StarfieldBackdrop /> : null}
       <ScrollToTop />
+      <RouteEnter />
       <a className="skip" href="#main">
         Skip to content
       </a>
@@ -485,8 +524,10 @@ export default function App() {
         </div>
       ) : null}
 
+      <ScrollHud />
+
       <main id="main">
-        <AppErrorBoundary key={location.pathname}>
+        <AppErrorBoundary resetKey={location.pathname}>
           <Suspense fallback={<Loading label="Loading…" rows={0} fullPage />}>
             <Routes>
               <Route path="/" element={<Home />} />

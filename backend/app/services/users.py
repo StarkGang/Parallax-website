@@ -481,7 +481,15 @@ async def list_users(
     users = list(
         (
             await db.execute(
-                stmt.order_by(User.last_login_at.desc().nullslast(), User.created_at.desc())
+                # Newest registration first, then latest activity. Ordering by
+                # last_login first pushed every never-logged-in account past
+                # page 1, and without a unique tiebreaker the same user could
+                # appear on two pages or none.
+                stmt.order_by(
+                    User.created_at.desc(),
+                    User.last_login_at.desc().nullslast(),
+                    User.id.asc(),
+                )
                 .offset((page - 1) * page_size)
                 .limit(page_size)
             )
@@ -834,61 +842,6 @@ async def revoke_own_session(
     await db.flush()
 
 
-async def request_deletion(db: AsyncSession, user: User) -> None:
-    """Close the account without leaving paid entitlements behind.
-
-    This is not wired to a route yet. It used to flip a status nobody read, so
-    an account that asked for deletion kept a live pass and held seats. Sessions
-    already refuse any non-active status; this also releases the seats, revokes
-    the tickets and cancels the entry pass so nothing is left to honour.
-    """
-    from app.models.commerce import ConventionPass, PaymentOrder, Registration
-    from app.services.tickets import revoke_for_pass, revoke_for_registration
-
-    regs = list(
-        (
-            await db.execute(
-                select(Registration).where(
-                    Registration.user_id == user.id,
-                    Registration.status.in_(["confirmed", "reserved"]),
-                )
-            )
-        ).scalars()
-    )
-    for reg in regs:
-        reg.status = "cancelled"
-        reg.cancelled_at = datetime.now(UTC)
-        reg.cancelled_by = "admin"
-        reg.cancellation_reason = "Account deletion requested"
-        await revoke_for_registration(db, reg.id)
-
-    passes = list(
-        (
-            await db.execute(
-                select(ConventionPass).where(ConventionPass.user_id == user.id)
-            )
-        ).scalars()
-    )
-    for user_pass in passes:
-        if user_pass.status == "active":
-            user_pass.status = "cancelled"
-            await revoke_for_pass(db, user_pass.id)
-
-    orders = list(
-        (
-            await db.execute(
-                select(PaymentOrder).where(
-                    PaymentOrder.user_id == user.id,
-                    PaymentOrder.status == "created",
-                )
-            )
-        ).scalars()
-    )
-    for order in orders:
-        order.status = "expired"
-
-    user.status = "deletion_requested"
-    await db.flush()
 
 
 async def memberships_for(
@@ -921,6 +874,8 @@ async def memberships_for(
     ]
 
 
+
+
 __all__ = [
     "normalize_email",
     "find_by_sub",
@@ -936,6 +891,5 @@ __all__ = [
     "grant_membership",
     "my_sessions",
     "revoke_own_session",
-    "request_deletion",
     "memberships_for",
 ]

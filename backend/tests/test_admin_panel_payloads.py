@@ -221,8 +221,6 @@ async def test_event_category_and_policy_panels_accept_their_payloads(admin_clie
             "baseValuePaise": 10000,
             "includedEligible": True,
             "addonPricePaise": 5000,
-            "addonChargeBasis": "per_participant",
-            "teamFeeBasis": "per_participant",
             "capacity": 50,
             "capacityUnit": "participants",
             "startsAt": iso(start),
@@ -244,15 +242,12 @@ async def test_event_category_and_policy_panels_accept_their_payloads(admin_clie
 
     # AdminPolicy.payloadFrom()
     policy = {
-        "passPricePaise": 50000,
         "includedEventCount": 3,
-        "includedSelectionMode": "up_to",
         "includedValueCapPaise": 45000,
         "capInclusive": True,
         "lunchIncludedDays": ["day1", "day2"],
         "addonRequiresPass": True,
         "teamMembersRequirePass": True,
-        "teamFeeBasisDefault": "per_participant",
         "holdMinutes": 15,
         "selectionChangeDeadline": None,
         "gstNote": "Inclusive of all applicable taxes",
@@ -450,13 +445,22 @@ async def test_desk_and_user_panels_accept_their_payloads(admin_client: AsyncCli
     # AdminPayments.submit(): the panel posts this body for a refund.
     payments = await admin.get(f"/api/v1/editions/{eid}/admin/payments")
     assert payments.status_code == 200
-    paid = [row for row in payments.json()["data"] if row["status"] in ("paid", "captured")]
-    if paid:
+    # Pick an order with nothing committed yet. The suite shares one database,
+    # so a row that a refund test already touched can legitimately answer 422
+    # ("only INR x is still refundable"), which says nothing about the payload
+    # contract this test cares about.
+    refundable = [
+        row
+        for row in payments.json()["data"]
+        if row["status"] in ("paid", "captured")
+        and int(row.get("refundablePaise", 0) or 0) == int(row["amountPaise"])
+    ]
+    if refundable:
         refund = await admin.post(
             f"/api/v1/editions/{eid}/admin/refunds",
             json={
-                "orderId": paid[0]["id"],
-                "amountPaise": max(1, int(paid[0]["amountPaise"])),
+                "orderId": refundable[0]["id"],
+                "amountPaise": max(1, int(refundable[0]["amountPaise"])),
                 "reasonCode": "requested_by_participant",
                 "reasonNote": None,
             },
@@ -464,3 +468,4 @@ async def test_desk_and_user_panels_accept_their_payloads(admin_client: AsyncCli
         # 200/201 accepted, 409 means the order is already refunded: both are
         # contract-correct answers, a 422 would mean the panel body is wrong.
         assert refund.status_code in (200, 201, 409), refund.text
+        assert "amountPaise" in refund.json()["data"]

@@ -88,11 +88,12 @@ DEFAULT_TEMPLATES = {
     "approved": "Your {category} registration {registrationId} has been approved. Download your confirmation from the participant portal.",
     "rejected": "Your registration {registrationId} was rejected: {reason}",
     "documents_correction": "Documents for registration {registrationId} need correction: {reason} You have until {deadline} to fix this. After that, event seats and team placement are released and refunds for paid events are started.",
-    "refund_initiated": "A refund of ₹{amount} has been initiated for registration {registrationId}. Refund status is tracked separately and is not complete yet.",
+    "refund_initiated": "A refund of ₹{amount} has been requested for registration {registrationId} and is queued for finance approval. No money has left yet; the status is tracked separately.",
     "refund_completed": "The refund of ₹{amount} for registration {registrationId} has been confirmed as completed.",
     "refund_failed": "The refund for registration {registrationId} failed. The finance desk will review it.",
-    "event_cancelled": "{event} was cancelled: {reason}. Your seat has been released and any amount paid for it is being refunded.",
+    "event_cancelled": "{event} was cancelled: {reason}. Your seat has been released and a refund of any amount paid for it is queued for finance approval.",
     "event_cancelled_refund": "The amount you paid for the cancelled event was refunded to registration {registrationId}.",
+    "event_updated": "{event} was updated. The organisers changed {change}. Check the event page for the new details.",
     "category_change_approved": "Your category change to {category} for registration {registrationId} is approved. Pay the difference by {deadline}. After that, event seats and team placement are released and refunds for paid events are started.",
     "compliance_enforced": "The 24-hour window for registration {registrationId} closed. Event seats and team placement were released and paid event seats were refunded. Fix the request from the participant portal and select your events and team again.",
     "partial_refund": "A partial refund of ₹{amount} was recorded against registration {registrationId}. Your pass remains valid.",
@@ -108,6 +109,7 @@ EMAIL_TEMPLATES = {
     "refund_completed": "registration_refund_completed",
     "refund_failed": "registration_refund_failed",
     "compliance_enforced": "registration_compliance_enforced",
+    "event_updated": "registration_event_updated",
 }
 
 MAX_DOCUMENT_BYTES = 20_971_520  # 20 MB absolute system ceiling
@@ -617,7 +619,7 @@ def _missing_documents(
 def _can_replace(row: CollegeRegistration, *, allow_resubmission: bool) -> bool:
     if row.payment_status == "refunded" or row.refund_status == "completed":
         return False
-    return row.verification_status not in {"approved"}
+    return row.verification_status not in {"approved", "rejected"}
 
 
 def _can_submit_documents(row: CollegeRegistration, *, allow_resubmission: bool) -> bool:
@@ -634,10 +636,27 @@ def _can_submit_documents(row: CollegeRegistration, *, allow_resubmission: bool)
     if row.verification_status == "approved":
         return False
     if row.verification_status == "rejected":
-        return allow_resubmission
+        # A rejection is final: the desk must ask for corrected documents to
+        # re-open uploads.
+        return False
     if row.verification_status == "resubmission_required":
         return allow_resubmission
     return True
+
+
+def compliance_window_closed(row: CollegeRegistration) -> bool:
+    """True when the 24-hour document window has lapsed but not been swept yet.
+
+    The deadline is real: the next sweep rejects the registration. Accepting an
+    upload after it made the portal answer 200 for a file nobody would ever
+    review, so both upload paths and resubmission ask this first.
+    """
+    if row.compliance_kind != COMPLIANCE_KIND_DOCUMENTS:
+        return False
+    if row.compliance_enforced_at is not None:
+        return False
+    deadline = aware(row.compliance_deadline_at)
+    return bool(deadline and deadline <= datetime.now(UTC))
 
 
 async def serialize_registration(
@@ -771,13 +790,10 @@ async def serialize_registration(
         "canResubmit": bool(
             row.payment_status == "paid"
             and allow_resubmission
-            and row.verification_status in {"rejected", "resubmission_required"}
+            # Only a desk "request corrected documents" can be answered.
+            and row.verification_status == "resubmission_required"
         ),
-        "canChangeCategory": bool(
-            row.payment_status == "paid"
-            and row.refund_status != "completed"
-            and row.category_change_status != "pending"
-        ),
+        "canChangeCategory": False,
         "canPay": row.payment_status == "pending" and row.verification_status == "payment_pending",
         "canDownloadReceipt": row.payment_status in {"paid", "refunded"},
         "canDownloadConfirmation": row.verification_status == "approved",
@@ -843,11 +859,13 @@ async def create_or_update_profile(
 ) -> CollegeRegistration:
     # Lazy compliance sweep: a participant touching their registration is the
     # natural point to release seats for someone whose 24-hour window expired.
+    # It runs on its own session; a savepoint here would expire this request's
+    # ``user``/``edition`` objects and the next attribute read would raise
+    # MissingGreenlet.
     try:
-        async with db.begin_nested():
-            await enforce_lapsed_compliance(
-                db, edition_id=edition.id, limit=10, request=request
-            )
+        await enforce_lapsed_compliance(
+            db, edition_id=edition.id, limit=10, request=request
+        )
     except Exception:  # noqa: BLE001 - never block a legitimate registration
         logger.warning("lazy_compliance_sweep_failed", exc_info=True)
     db_settings = await settings_for(db, edition.id, create=True)
@@ -916,19 +934,32 @@ async def create_or_update_profile(
             payment_details={},
         )
         db.add(row)
-        await db.flush()
-        await _sync_profile_from_registration(db, user, row)
-        await record(
-            db,
-            request,
-            actor_id=user.id,
-            actor_role="participant",
-            action="college_registration.created",
-            resource_type="college_registration",
-            resource_id=str(row.id),
-            after={"category": category.code, "feePaise": category.fee_paise},
-        )
-        return row
+        try:
+            # A savepoint keeps a concurrent-insert failure from poisoning the
+            # whole request transaction.
+            async with db.begin_nested():
+                await db.flush()
+        except IntegrityError:
+            # A concurrent submit (double-click / retry) inserted the row
+            # between our lookup and this flush. The unique (edition_id,
+            # user_id) constraint is the source of truth: drop the failed
+            # savepoint, reload the winner and fall through to the update path.
+            row = await registration_for_user(db, user.id, edition.id)
+            if row is None:
+                raise
+        else:
+            await _sync_profile_from_registration(db, user, row)
+            await record(
+                db,
+                request,
+                actor_id=user.id,
+                actor_role="participant",
+                action="college_registration.created",
+                resource_type="college_registration",
+                resource_id=str(row.id),
+                after={"category": category.code, "feePaise": category.fee_paise},
+            )
+            return row
 
     before = {
         "fullName": row.full_name,
@@ -1053,6 +1084,12 @@ async def save_document(
         raise Conflict(
             "Your documents are locked while the registration is approved or closed.",
             code="DOCUMENTS_LOCKED",
+        )
+    if compliance_window_closed(row):
+        raise Conflict(
+            "The 24-hour window to correct your documents has closed, so this "
+            "upload cannot be reviewed. Contact the registration desk for help.",
+            code="COMPLIANCE_WINDOW_CLOSED",
         )
     mime, ext, digest = validate_document(data, filename, db_settings)
     if doc_type == "photo":
@@ -1340,10 +1377,9 @@ async def submit_for_payment(
     # A new checkout is another natural sweep point: the next registration in
     # the system releases seats of attendees who ignored their 24-hour window.
     try:
-        async with db.begin_nested():
-            await enforce_lapsed_compliance(
-                db, edition_id=edition.id, limit=10, request=request
-            )
+        await enforce_lapsed_compliance(
+            db, edition_id=edition.id, limit=10, request=request
+        )
     except Exception:  # noqa: BLE001 - never block a legitimate registration
         logger.warning("lazy_compliance_sweep_failed", exc_info=True)
     row = await registration_for_user(db, user.id, edition.id)
@@ -1503,7 +1539,10 @@ async def _record_late_refund(
         .scalars()
         .one()
     ) or 0
-    available = int(order.amount_paise) - int(already_committed)
+    from app.services.payments import refundable_basis
+
+    # Queue the refundable part, never the service charge (kept by policy).
+    available = refundable_basis(order) - int(already_committed)
     if available > 0:
         db.add(
             Refund(
@@ -1786,14 +1825,26 @@ async def resubmit(
         raise Conflict("Resubmission is disabled for this edition.", code="RESUBMISSION_DISABLED")
     if row.payment_status != "paid":
         raise Conflict("Complete the payment before requesting verification.")
+    if row.verification_status == "rejected":
+        raise Conflict(
+            "This registration was rejected by the organisers and cannot be resubmitted. "
+            "Contact the registration desk if documents need to be corrected.",
+            code="REJECTION_FINAL",
+        )
     if row.refund_status in {"initiated", "processing", "completed"}:
         if not await _cancel_parked_refunds(db, row):
             raise Conflict(
                 "A refund is already in progress or completed for this registration.",
                 code="REFUND_IN_PROGRESS",
             )
-    if row.verification_status not in {"rejected", "resubmission_required"}:
-        raise Conflict("Only a rejected registration can be resubmitted.")
+    if row.verification_status != "resubmission_required":
+        raise Conflict("Only a requested document correction can be resubmitted.")
+    if compliance_window_closed(row):
+        raise Conflict(
+            "The 24-hour window to correct your documents has closed. Contact "
+            "the registration desk for help.",
+            code="COMPLIANCE_WINDOW_CLOSED",
+        )
     category = await db.get(RegistrationCategory, row.category_id)
     documents = list(
         (
@@ -1901,6 +1952,14 @@ async def request_category_change(
     db.add(change)
     row.category_change_status = "pending"
     row.requested_category_id = target.id
+    # Values the handler needs are copied out first: a rolled-back savepoint
+    # expires every loaded object, so reading row/user inside it raises
+    # MissingGreenlet on the async engine.
+    registration_id = row.id
+    actor_id = user.id
+    actor_role = "participant"
+    before_state = {"category": row.category_code, "feePaise": row.fee_paise}
+    after_state = {"category": target.code, "feePaise": target.fee_paise}
     try:
         # The pending check above is a select, so two simultaneous requests can
         # both pass it. The partial unique index on pending changes turns the
@@ -1915,13 +1974,13 @@ async def request_category_change(
     await record(
         db,
         request,
-        actor_id=user.id,
-        actor_role="participant",
+        actor_id=actor_id,
+        actor_role=actor_role,
         action="college_registration.category_change_requested",
         resource_type="college_registration",
-        resource_id=str(row.id),
-        before={"category": row.category_code, "feePaise": row.fee_paise},
-        after={"category": target.code, "feePaise": target.fee_paise},
+        resource_id=str(registration_id),
+        before=before_state,
+        after=after_state,
     )
     return change
 
@@ -2089,7 +2148,14 @@ async def _cancel_parked_refunds(db: AsyncSession, row: CollegeRegistration) -> 
             await db.execute(
                 select(Refund).where(
                     Refund.order_id.in_(await _refund_order_ids(db, row)),
-                    Refund.status == "pending",
+                    # ``processing`` without a gateway id is a desk tick, not
+                    # money in flight: nothing was ever sent to the gateway, so
+                    # reinstating the pass can still take the request back.
+                    or_(
+                        Refund.status == "pending",
+                        (Refund.status == "processing")
+                        & Refund.gateway_refund_id.is_(None),
+                    ),
                 )
             )
         ).scalars()
@@ -2283,10 +2349,25 @@ async def _refund_or_park_pass(
     reason_code: str,
     full_reason: str,
     try_gateway: bool,
+    amount_paise: int | None = None,
 ) -> None:
-    """Initiate a gateway pass refund or park a pending refund request."""
+    """Initiate a gateway pass refund or park a pending refund request.
+
+    ``amount_paise`` lets the desk refund part of the pass at decision time; the
+    rest stays on the registration and can be refunded later from the ledger.
+    """
     if row.payment_status != "paid":
         return
+    refundable = await _refundable_paise(db, row)
+    amount = refundable if amount_paise is None else int(amount_paise)
+    if amount > refundable:
+        raise ValidationFailed(
+            f"Only {refundable} paise is still refundable on this registration.",
+            code="REFUND_EXCEEDS_COLLECTED",
+            details={"refundablePaise": refundable},
+        )
+    if amount <= 0:
+        raise ValidationFailed("The refund amount must be greater than zero.")
     if try_gateway:
         try:
             await initiate_refund(
@@ -2295,8 +2376,8 @@ async def _refund_or_park_pass(
                 row,
                 actor,
                 actor_role,
-                amount_paise=await _refundable_paise(db, row),
-                note=f"Automatic refund on cancellation: {full_reason}",
+                amount_paise=amount,
+                note=f"Refund on cancellation: {full_reason}",
             )
             return
         except Exception as exc:
@@ -2312,7 +2393,7 @@ async def _refund_or_park_pass(
             )
             return
 
-    pending_amount = await _refundable_paise(db, row)
+    pending_amount = amount
     if row.order_id is not None and pending_amount > 0:
         existing_request = (
             await db.execute(
@@ -2323,16 +2404,17 @@ async def _refund_or_park_pass(
             )
         ).scalars().first()
         if existing_request is None:
-            db.add(
-                Refund(
-                    order_id=row.order_id,
-                    amount_paise=pending_amount,
-                    reason_code=reason_code,
-                    reason_note=f"Rejection refund request: {full_reason[:200]}",
-                    status="pending",
-                    requested_by=actor.id if actor else None,
-                )
+            rf = Refund(
+                order_id=row.order_id,
+                amount_paise=pending_amount,
+                reason_code=reason_code,
+                reason_note=f"Rejection refund request: {full_reason[:200]}",
+                status="pending",
+                requested_by=actor.id if actor else None,
             )
+            db.add(rf)
+            await db.flush()
+            row.refund_id = rf.id
             row.refund_status = "initiated"
             await db.flush()
             await notify(
@@ -2357,6 +2439,7 @@ async def reject(
     initiate_refund_workflow: bool,
     refund_events: bool = True,
     can_initiate_refund: bool = True,
+    refund_amount_paise: int | None = None,
 ) -> CollegeRegistration:
     code = (reason_code or "").strip() or "other"
     custom = (reason or "").strip()
@@ -2395,7 +2478,6 @@ async def reject(
         refund_paid_events=bool(refund_events),
         # Money only moves if this operator may move it; otherwise the add-on
         # refunds are parked for the finance desk like the pass refund below.
-        try_gateway=bool(refund_events and can_initiate_refund),
         actor_id=actor.id,
     )
 
@@ -2415,7 +2497,10 @@ async def reject(
             actor_role,
             reason_code=code,
             full_reason=full_reason,
-            try_gateway=bool(can_initiate_refund),
+            # Never hit the gateway directly on reject; always queue a pending
+            # refund row so the finance desk approves it in the ledger.
+            try_gateway=False,
+            amount_paise=refund_amount_paise,
         )
 
     await record(
@@ -2582,7 +2667,6 @@ async def maybe_enforce_lapsed_compliance(
         edition_id=edition_id,
         limit=limit,
         request=request,
-        try_gateway=try_gateway,
     )
 
 
@@ -2597,12 +2681,11 @@ async def lazy_enforce_for_read(
     Only commits when enforcement actually ran; a plain read keeps its normal
     transaction handling.
     """
-    summary = await maybe_enforce_lapsed_compliance(
+    # The sweep commits its own work on its own session, so a read never
+    # commits (or rolls back) anything the caller already has pending.
+    return await maybe_enforce_lapsed_compliance(
         db, edition_id=edition_id, request=request
     )
-    if summary.get("enforced"):
-        await db.commit()
-    return summary
 
 
 async def enforce_lapsed_compliance(
@@ -2621,25 +2704,18 @@ async def enforce_lapsed_compliance(
     registration is enforced exactly once through ``compliance_enforced_at``;
     a failed row is logged and retried on the next sweep instead of blocking
     the caller's own transaction.
+
+    It always runs on a session of its own, never the caller's. Rolling back a
+    SAVEPOINT expires *every* object loaded in that session (SQLAlchemy
+    ``_restore_snapshot``), and on an async engine the next attribute read then
+    raises ``MissingGreenlet``. Sharing the request session here turned a
+    routine profile save into a 500 as soon as any swept row failed. Committing
+    per row also keeps transactions short on the serverless (NullPool) deploy.
     """
-    now = datetime.now(UTC)
-    stmt = select(CollegeRegistration).where(
-        CollegeRegistration.compliance_kind.is_not(None),
-        CollegeRegistration.compliance_deadline_at.is_not(None),
-        CollegeRegistration.compliance_deadline_at <= now,
-        CollegeRegistration.compliance_enforced_at.is_(None),
-    )
-    if edition_id is not None:
-        stmt = stmt.where(CollegeRegistration.edition_id == edition_id)
-    rows = list(
-        (
-            await db.execute(
-                stmt.order_by(CollegeRegistration.compliance_deadline_at).limit(limit)
-            )
-        ).scalars()
-    )
+    from app.db.session import get_session_factory
+
     summary = {
-        "checked": len(rows),
+        "checked": 0,
         "enforced": 0,
         "documents": 0,
         "categoryPayment": 0,
@@ -2647,56 +2723,89 @@ async def enforce_lapsed_compliance(
         "refunded": 0,
         "refundsQueued": 0,
     }
-    for row in rows:
-        # The attendee may have answered between the query and this loop.
-        if row.compliance_kind == COMPLIANCE_KIND_DOCUMENTS:
-            if row.verification_status != "resubmission_required":
-                _clear_compliance(row)
-                continue
-        elif row.compliance_kind == COMPLIANCE_KIND_CATEGORY_PAYMENT:
-            if row.category_change_status != "awaiting_payment":
-                _clear_compliance(row)
-                continue
-        else:
-            # Unknown legacy value: close it rather than hammering the sweep.
-            _clear_compliance(row)
-            continue
-        try:
-            async with db.begin_nested():
+    stmt = (
+        select(CollegeRegistration.id, CollegeRegistration.compliance_kind)
+        .where(
+            CollegeRegistration.compliance_kind.is_not(None),
+            CollegeRegistration.compliance_deadline_at.is_not(None),
+            CollegeRegistration.compliance_deadline_at <= datetime.now(UTC),
+            CollegeRegistration.compliance_enforced_at.is_(None),
+        )
+        .order_by(CollegeRegistration.compliance_deadline_at)
+        .limit(limit)
+    )
+    if edition_id is not None:
+        stmt = stmt.where(CollegeRegistration.edition_id == edition_id)
+
+    async with get_session_factory()() as sweep:
+        due = list((await sweep.execute(stmt)).all())
+        summary["checked"] = len(due)
+        if not due:
+            return summary
+        # Close the read transaction: every row below commits or rolls back on
+        # its own, so one bad registration cannot poison the rest.
+        await sweep.rollback()
+        for row_id, kind in due:
+            try:
                 # Claim the row atomically. Two workers (a read sweep and the
                 # cron) can pick the same expiry; only the one whose UPDATE
                 # matches an unenforced row does the release/refund work.
-                claimed = await db.execute(
+                claimed = await sweep.execute(
                     update(CollegeRegistration)
                     .where(
-                        CollegeRegistration.id == row.id,
+                        CollegeRegistration.id == row_id,
                         CollegeRegistration.compliance_enforced_at.is_(None),
                     )
                     .values(compliance_enforced_at=datetime.now(UTC))
                     .execution_options(synchronize_session=False)
                 )
                 if not claimed.rowcount:
+                    await sweep.rollback()
+                    continue
+                row = await sweep.get(CollegeRegistration, row_id)
+                if row is None:
+                    await sweep.rollback()
+                    continue
+                # The attendee may have answered between the query and this loop.
+                if kind == COMPLIANCE_KIND_DOCUMENTS:
+                    if row.verification_status != "resubmission_required":
+                        _clear_compliance(row)
+                        await sweep.commit()
+                        continue
+                elif kind == COMPLIANCE_KIND_CATEGORY_PAYMENT:
+                    if row.category_change_status != "awaiting_payment":
+                        _clear_compliance(row)
+                        await sweep.commit()
+                        continue
+                else:
+                    # Unknown legacy value: close it rather than sweeping forever.
+                    _clear_compliance(row)
+                    await sweep.commit()
                     continue
                 result = await _enforce_compliance_row(
-                    db, row, request=request, try_gateway=try_gateway
+                    sweep, row, request=request, try_gateway=try_gateway
                 )
-        except Exception:  # noqa: BLE001 - one bad row must not block the rest
-            logger.exception(
-                "compliance_enforcement_failed registration=%s kind=%s",
-                row.id,
-                row.compliance_kind,
-            )
-            continue
-        summary["enforced"] += 1
-        if row.compliance_kind == COMPLIANCE_KIND_DOCUMENTS:
-            summary["documents"] += 1
-        else:
-            summary["categoryPayment"] += 1
-        summary["seatsReleased"] += result.get("seats", 0)
-        summary["refunded"] += result.get("refunded", 0)
-        summary["refundsQueued"] += result.get("queued", 0)
-    if rows:
-        await db.flush()
+                await sweep.commit()
+            except Exception:  # noqa: BLE001 - one bad row must not block the rest
+                await sweep.rollback()
+                # Primitives only: after a rollback every ORM instance is
+                # expired, and reading one here is what raised MissingGreenlet.
+                logger.exception(
+                    "compliance_enforcement_failed registration=%s kind=%s",
+                    row_id,
+                    kind,
+                )
+                continue
+            summary["enforced"] += 1
+            if kind == COMPLIANCE_KIND_DOCUMENTS:
+                summary["documents"] += 1
+            else:
+                summary["categoryPayment"] += 1
+            summary["seatsReleased"] += result.get("seats", 0)
+            summary["refunded"] += result.get("refunded", 0)
+            summary["refundsQueued"] += result.get("queued", 0)
+
+    if summary["enforced"]:
         cache_delete_pattern("public:*")
         cache_delete_pattern("admin:dashboard:*")
     return summary
@@ -2737,7 +2846,6 @@ async def _enforce_compliance_row(
             edition_id=row.edition_id,
             reason=reason,
             refund_paid_events=refund_events,
-            try_gateway=bool(refund_events and try_gateway),
         )
         if refund_pass:
             await _refund_or_park_pass(
@@ -2748,7 +2856,7 @@ async def _enforce_compliance_row(
                 "system",
                 reason_code="resubmission_expired",
                 full_reason=reason,
-                try_gateway=try_gateway,
+                try_gateway=False,
             )
     else:
         reason = "24-hour category-change payment window expired"
@@ -2758,7 +2866,6 @@ async def _enforce_compliance_row(
             edition_id=row.edition_id,
             reason=reason,
             refund_paid_events=True,
-            try_gateway=try_gateway,
         )
     row.compliance_enforced_at = datetime.now(UTC)
     await notify(
@@ -2919,14 +3026,55 @@ async def _collected_paise(db: AsyncSession, row: CollegeRegistration) -> int:
     delta is. Using the fee capped refunds too low after two downgrades and
     made the "is this a full refund?" test wrong.
     """
+    from app.services.payments import refundable_basis
+
     order = await db.get(PaymentOrder, row.order_id) if row.order_id else None
-    base = int(order.amount_paise) if order is not None else int(row.fee_paise or 0)
+    base = (
+        refundable_basis(order) if order is not None else int(row.fee_paise or 0)
+    )
     # Upgrade money is read from the delta orders themselves: the
     # ``additional_paid_paise`` mirror is a display value and must not decide
     # how much of the registration has been refunded.
     for delta in await _delta_orders(db, row):
-        base += int(delta.amount_paise)
+        base += refundable_basis(delta)
     return base
+
+
+async def refund_in_flight(db: AsyncSession, row: CollegeRegistration) -> bool:
+    """Is a refund covering this registration's whole payment still in flight?
+
+    Teardown now happens when the refund is issued, so a live pass with a full
+    refund in flight is only possible for a *pending* request the desk has not
+    confirmed yet (a rejection or cancellation cascade). The door must still
+    refuse that ticket: the seat has been given up in every other sense and the
+    money is waiting on one click. Partial refunds keep the entitlement and
+    never block entry.
+    """
+    if row.order_id is None:
+        return False
+    order_ids = await _refund_order_ids(db, row)
+    if not order_ids:
+        return False
+    rows = (
+        await db.execute(
+            select(Refund.status, func.coalesce(func.sum(Refund.amount_paise), 0))
+            .where(
+                Refund.order_id.in_(order_ids),
+                Refund.status.in_(["pending", "processing", "processed"]),
+            )
+            .group_by(Refund.status)
+        )
+    ).all()
+    settled = 0
+    unsettled = 0
+    for status, amount in rows:
+        if status == "processed":
+            settled += int(amount or 0)
+        else:
+            unsettled += int(amount or 0)
+    if unsettled <= 0:
+        return False
+    return settled + unsettled >= await _collected_paise(db, row)
 
 
 async def _refundable_paise(db: AsyncSession, row: CollegeRegistration) -> int:
@@ -2941,13 +3089,15 @@ async def _refund_plan(
     db: AsyncSession, row: CollegeRegistration, requested: int
 ) -> list[tuple[PaymentOrder, int]]:
     """Split a registration refund across the orders that still hold money."""
+    from app.services.payments import refundable_basis
+
     plan: list[tuple[PaymentOrder, int]] = []
     remaining_request = int(requested)
     for order_id in await _refund_order_ids(db, row):
         order = await db.get(PaymentOrder, order_id)
         if order is None:
             continue
-        left = int(order.amount_paise) - await _committed_refund_total(db, order_id)
+        left = refundable_basis(order) - await _committed_refund_total(db, order_id)
         if left <= 0:
             continue
         slice_paise = min(left, remaining_request)
@@ -3018,7 +3168,9 @@ async def initiate_refund(
     plan = await _refund_plan(db, row, amount)
     if not plan:
         raise Conflict("This registration has already been refunded in full.")
-    settings = get_settings()
+    # One point of contact for money: this only queues the request. Whether it
+    # came from the desk, a rejection, a cancellation or an expiry, the gateway
+    # is called from Finance -> Refunds when the request is approved.
     registration_status = "initiated"
     refunds: list[Refund] = []
     gateway_refund_id: str | None = None
@@ -3033,24 +3185,6 @@ async def initiate_refund(
         ).scalar_one_or_none()
         refund_status = "pending"
         order_gateway_refund_id = None
-        failed_gateway_exc = None
-        if settings.payments_enabled and transaction is not None:
-            from app.services.payments import gateway_refund
-
-            try:
-                order_gateway_refund_id = await gateway_refund(
-                    transaction.gateway_payment_id, slice_paise
-                )
-                # Razorpay accepting a refund is not the same as money arriving. The
-                # status stays processing until a refund.processed webhook or the
-                # finance desk confirms it.
-                refund_status = "processing"
-                registration_status = "processing"
-            except Exception as exc:
-                logger.warning("gateway_refund failed: %s", exc)
-                refund_status = "failed"
-                registration_status = "failed"
-                failed_gateway_exc = exc
         refund = Refund(
             order_id=paid_order.id,
             transaction_id=transaction.id if transaction else None,
@@ -3084,13 +3218,11 @@ async def initiate_refund(
         db, row, reason="Registration is under refund"
     )
     await db.flush()
-    if failed_gateway_exc is not None:
-        raise failed_gateway_exc
     await notify(
         db,
         row,
         "refund_initiated",
-        title="Refund initiated",
+        title="Refund requested",
         values={
             "amountPaise": amount,
             "category": row.category_name,
@@ -3111,7 +3243,7 @@ async def initiate_refund(
                 "amountPaise": amount,
                 "refundStatus": registration_status,
                 "gatewayRefundId": gateway_refund_id,
-                "mode": "gateway" if gateway_refund_id else "manual",
+                "mode": "queued",
             },
         )
     cache_delete_pattern("admin:dashboard:*")
@@ -3227,6 +3359,13 @@ async def refund_action(
 ) -> Refund:
     refund = await refund_for(db, row.id)
     if action == "initiate":
+        if amount_paise is not None and amount_paise <= 0:
+            raise ValidationFailed("The refund amount must be greater than zero.")
+        requested = (
+            amount_paise
+            if amount_paise is not None
+            else (row.refund_amount_paise or row.fee_paise)
+        )
         return await initiate_refund(
             db,
             request,
@@ -3234,7 +3373,7 @@ async def refund_action(
             actor,
             actor_role,
             amount_paise=min(
-                amount_paise or row.refund_amount_paise or row.fee_paise,
+                requested,
                 await _refundable_paise(db, row),
             ),
             note=note,
@@ -3274,9 +3413,10 @@ async def refund_action(
             )
         ).scalar() or 0
         if settled + in_flight >= await _collected_paise(db, row):
-            # The whole payment is leaving. Keeping the pass alive until the
-            # gateway answers let the attendee use the convention while their
-            # money was already on its way back.
+            # The whole payment is leaving. The bank may take days; the seat and
+            # pass do not wait for it. Keeping the entitlement until the gateway
+            # answered let an attendee use the convention (or resell the seat)
+            # while their money was already on its way back.
             await _revoke_pass_for_registration(db, row)
         await notify(
             db,
@@ -3424,6 +3564,35 @@ async def sync_gateway_refund(
         ):
             row = await db.get(CollegeRegistration, delta_order.linked_record_id)
     if row is None:
+        # Event-seat orders have no CollegeRegistration behind them, but the
+        # refund row still owns the order's money state and the seat it paid
+        # for. Teardown is deferred to this point on purpose: the gateway has
+        # now confirmed the money left, so the seat can safely go.
+        order = await db.get(PaymentOrder, refund.order_id)
+        if order is not None:
+            if failed:
+                committed = int(
+                    (
+                        await db.execute(
+                            select(func.coalesce(func.sum(Refund.amount_paise), 0)).where(
+                                Refund.order_id == order.id,
+                                Refund.status.in_(["pending", "processing", "processed"]),
+                            )
+                        )
+                    ).scalar()
+                    or 0
+                )
+                # Nothing was torn down while the refund was only accepted, so a
+                # failure simply leaves the seat live and the order payable.
+                if order.status == "refunded" and committed < int(order.amount_paise or 0):
+                    order.status = "paid"
+            else:
+                from app.services.payments import settle_order_entitlements
+
+                await settle_order_entitlements(
+                    db, order, actor_id=refund.requested_by
+                )
+            await db.flush()
         return
     if failed:
         settled = await _processed_refund_total(db, refund.order_id)
@@ -3449,13 +3618,21 @@ async def sync_gateway_refund(
         row.refund_status = "completed"
         await db.flush()
         await _settle_refund_side_effects(db, refund)
+        # Order-level truth first: this order's own money is back, so it is
+        # refunded and the seat it paid for is taken back (idempotent - a
+        # duplicate webhook never reaches here because the status check above
+        # already returned).
+        from app.services.payments import settle_order_entitlements
+
+        order = await db.get(PaymentOrder, refund.order_id)
+        if order is not None:
+            await settle_order_entitlements(
+                db, order, actor_id=refund.requested_by
+            )
         total_refunded = await _processed_refund_total_for(db, row)
         row.refund_amount_paise = total_refunded
         if total_refunded >= await _collected_paise(db, row):
             row.payment_status = "refunded"
-            order = await db.get(PaymentOrder, refund.order_id)
-            if order is not None and order.status == "paid":
-                order.status = "refunded"
             await _revoke_pass_for_registration(db, row)
         await notify(
             db,

@@ -211,10 +211,17 @@ export default function StarfieldBackdrop() {
 
     let rafId = 0;
     const start = performance.now();
+    // Twinkle reads fine at 30fps — drawing at the display's full refresh rate
+    // (144Hz+) doubles the canvas cost and steals frame budget from the very
+    // transitions this backdrop sits behind.
+    const FRAME_MIN_MS = 1000 / 30;
+    let lastDrawAt = 0;
 
     const draw = (now) => {
       rafId = requestAnimationFrame(draw);
       if (document.hidden) return;
+      if (now - lastDrawAt < FRAME_MIN_MS) return;
+      lastDrawAt = now;
 
       const t = (now - start) * 0.001;
       const scrollY = window.scrollY || window.pageYOffset || 0;

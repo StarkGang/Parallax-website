@@ -55,6 +55,9 @@ class RegistrationDecision(StrictCamelModel):
     notes: str | None = Field(default=None, max_length=2000)
     initiate_refund: bool = True
     refund_events: bool = True
+    # Full or partial pass refund. Omitted/None refunds everything still
+    # refundable; a smaller amount records a partial refund instead.
+    refund_amount_paise: int | None = Field(default=None, gt=0)
 
 
 class RequestDocuments(StrictCamelModel):
@@ -70,7 +73,7 @@ class RegistrationNote(StrictCamelModel):
 
 class RefundAction(StrictCamelModel):
     action: Literal["initiate", "processing", "completed", "failed", "retry"]
-    amount_paise: int | None = Field(default=None, ge=0)
+    amount_paise: int | None = Field(default=None, gt=0)
     note: str | None = Field(default=None, max_length=2000)
     gateway_refund_id: str | None = Field(default=None, max_length=120)
 
@@ -117,6 +120,15 @@ class RegistrationSettingsUpdate(StrictCamelModel):
     approval_message: str | None = Field(default=None, max_length=2000)
     rejection_message: str | None = Field(default=None, max_length=2000)
     notification_templates: dict | None = None
+
+    @field_validator("broadcast_url", mode="before")
+    @classmethod
+    def _validate_broadcast_url(cls, value: str | None) -> str | None:
+        # Rendered as a link target in the participant portal; only http(s) or
+        # site-relative paths may be stored.
+        from app.core.text import safe_link_url
+
+        return safe_link_url(value)
 
     @field_validator("accepted_formats")
     @classmethod

@@ -4,6 +4,23 @@
    distance, the character cut-out in front. Everything scrubs on scroll.
    ========================================================================== */
 
+/* Mori — the gsap.com typeface (PP Mori, weights 400/600), self-hosted. */
+@font-face {
+  font-display: block;
+  font-family: Mori;
+  font-style: normal;
+  font-weight: 400;
+  src: url('/fonts/PPMori-Regular.woff2') format('woff2');
+}
+
+@font-face {
+  font-display: block;
+  font-family: Mori;
+  font-style: normal;
+  font-weight: 600;
+  src: url('/fonts/PPMori-SemiBold.woff2') format('woff2');
+}
+
 .page-scene-page {
   position: relative;
   background: transparent;
@@ -143,34 +160,49 @@
 }
 
 /* The app pins heading sizes with !important, so the hero claims its own. */
+/* SplitText splits the static first word only; the live edition name stays whole. */
+.page-scene-title-layer .hero-word {
+  display: inline-block;
+}
+
+.page-scene-title-layer .hero-char {
+  will-change: transform;
+}
+
+/* The gsap.com `.heading-xl`: fluid max() scale, weight 600, tight leading. */
 .page-scene-title-layer .page-title h1 {
-  font-size: clamp(40px, 8.5vw, 100px) !important;
-  line-height: 1.02;
-  letter-spacing: -0.04em;
-  color: #ffffff;
-  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.88), 0 1px 3px rgba(0, 0, 0, 0.9);
+  font-family: Mori, var(--display) !important;
+  font-size: max(3.4rem, min(7.5vw, 11rem)) !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.02em;
+  line-height: 0.9;
+  color: #fffce1 !important;
+  text-shadow: none;
 }
 
 .page-scene-title-layer .eyebrow {
-  color: #f59e0b !important;
+  font-family: Mori, var(--sans) !important;
+  color: rgba(255, 252, 225, 0.62) !important;
   font-size: 13px !important;
-  font-weight: 700 !important;
-  letter-spacing: 0.14em !important;
-  text-transform: uppercase !important;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.95);
+  font-weight: 600 !important;
+  letter-spacing: -0.01em !important;
+  text-transform: none !important;
+  text-shadow: none;
   margin-bottom: 4px;
 }
 
 .page-scene-title-layer .page-title-desc,
 .page-scene-title-layer .page-title p,
 .page-scene-title-layer .page-title-text p {
+  font-family: Mori, var(--sans) !important;
   margin: 8px auto 0 !important;
   max-width: 58ch !important;
   font-size: clamp(15px, 1.25vw, 18px) !important;
-  line-height: 1.6 !important;
-  color: #f1f5f9 !important;
-  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.95), 0 1px 4px rgba(0, 0, 0, 0.95);
-  font-weight: 450 !important;
+  font-weight: 400;
+  line-height: 1.4 !important;
+  letter-spacing: -0.01em;
+  color: rgba(255, 252, 225, 0.75) !important;
+  text-shadow: none;
 }
 
 .page-scene-title-layer .page-title-aside {

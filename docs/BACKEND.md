@@ -485,10 +485,72 @@ With `PAYMENTS_ENABLED=true`:
   webhook secret and processes the event idempotently
 - `GET /editions/{id}/payments/{order_id}` lets the client poll status
 
-Refunds are staff actions: `POST /admin/refunds` records a request (amount,
-reason code/note); approval and processing are permission-gated
-(`finance.write`, `refund.approve`) and audited. Refunds never mutate the
-original order amount.
+### One point of contact for refunds
+
+Money leaves through exactly one door: **approving a queued request**
+(`POST /admin/refunds/{id}/process`, `finance.write`, audited). Every other
+trigger only *records* a request as a `pending` refund row — an attendee
+cancelling a seat, an admin force-cancel with any amount typed, a cancelled
+event or edition, a rejected pass, a document window expiring, a late or
+duplicate payment, the desk's refund button
+(`POST /admin/registrations/{id}/refund`) and the finance refund sheet
+(`POST /admin/refunds`). Until that approval, no gateway call is made, no seat,
+pass or ticket changes, and the order stays `paid`.
+
+Refund lifecycle: the entitlement goes when the refund is **issued**, not when
+the bank finishes. Approving a request hands it to the gateway (or settles it at
+once with payments off), which cancels the seat/ticket/pass it paid for and
+marks the order `refunded` at once, so nobody keeps using — or keeps a
+resellable seat for — something whose money is on its way back. Bank settlement
+can take days; the ledger shows the refund as `processing` and the finance table
+shows `refund_in_flight` until `refund.processed` confirms the money landed.
+If the gateway reports `refund.failed`, nothing was reversed: the order returns
+to `paid` so finance can retry immediately.
+
+A queued request shows up everywhere the operator looks: the payment row reads
+`refund_pending`, the pass record reads `refund_pending`, and the refunds table
+offers "Confirm & Refund". A pass that is reinstated (approval, accepted
+resubmission) withdraws its own queued request, including one a desk ticked to
+`processing` by hand without a gateway call.
+
+The door is guarded independently: a seat or pass with a *pending* full refund
+(cascade queued, not yet confirmed) is refused at check-in with
+`REFUND_IN_FLIGHT`. Partial refunds keep the entitlement and never block entry.
+
+A partial refund is money-only *when the money is the only thing being changed*.
+Cancelling a seat and keeping part of its fee is the force-remove path:
+`POST /admin/registrations/{id}/force-cancel` with `issueRefund` and a
+`refundAmountPaise` below the seat fee cancels the seat, revokes its ticket and
+queues only that slice for approval (a late cancellation charge). The retained
+amount stays on the order and can be requested later with
+`POST /admin/registrations/{id}/refund`. The finance table's own refund sheet is
+order-level and money-only; for a seat that is already cancelled it can refund
+any remaining slice without touching other seats.
+
+### Non-refundable service charge
+
+The platform/service charge set by the edition policy is part of what the
+attendee pays and is never part of what a refund can return
+(`payments.refundable_basis(order)` = charged minus platform fee). It applies to
+passes and their upgrade deltas alike, so `collectedPaise`, `refundablePaise`,
+the payments table and the refund approval all agree with each other and with
+the "platform and gateway charges are non-refundable" line on the checkout.
+`POST /admin/refunds` also returns `retainedPlatformFeePaise` for the panel.
+
+### Idempotent repeats say so
+
+A repeat of a mutating action still answers 200 (the request was valid), but the
+payload now says whether it did anything: `applied` / `alreadyCancelled` on
+`DELETE /registrations/{id}`, `alreadyMember` on `POST /teams/join`, and
+`applied` / `alreadyApplied` on `POST /checkout`. A booking for an event the
+attendee already holds still answers 409 `CONFLICT` ("Already registered"), which
+is a different, clearer signal.
+
+### Suspended accounts answer 401, not 403
+
+A suspended account's session is dead, so every call answers 401 with the code
+`ACCOUNT_SUSPENDED` (or `ACCOUNT_INACTIVE`). The client must sign in again after
+reinstatement - by design: a 403 would suggest retrying with the same cookie.
 
 ---
 

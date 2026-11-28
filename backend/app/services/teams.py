@@ -118,17 +118,12 @@ async def serialize_teams(
         if t.edition_id not in policy_cache:
             policy_cache[t.edition_id] = await current_policy(db, t.edition_id)
         policy = policy_cache[t.edition_id]
-        basis = team_fee_basis(event, policy) if event else "per_participant"
+        # Every member pays their own seat; there is no leader-pays basis.
+        basis = "per_participant"
         price = team_seat_price(event, policy) if event else 0
-        team_order = await _team_order(db, t) if basis == "per_team" and price > 0 else None
-        # Nothing owed (free/included seat, no order) or the order is paid means
-        # the team fee is settled. An open order means the invite stays locked.
-        leader_paid = not (
-            basis == "per_team"
-            and price > 0
-            and team_order is not None
-            and team_order.status != "paid"
-        )
+        # per_team (leader-pays) is gone: a team is never "unpaid" as a whole;
+        # each member settles their own seat.
+        leader_paid = True
 
         members_raw = list(
             (
@@ -211,7 +206,7 @@ async def _pass_active(db: AsyncSession, user_id: uuid.UUID, edition_id: uuid.UU
         )
     ).scalars().first()
     if pass_row is not None:
-        if pass_row.status in ("suspended", "cancelled", "revoked"):
+        if pass_row.status in ("suspended", "cancelled"):
             return False
         if pass_row.status == "active":
             return True
@@ -229,15 +224,6 @@ async def _pass_active(db: AsyncSession, user_id: uuid.UUID, edition_id: uuid.UU
         )
     ).scalar_one_or_none()
     return paid is not None
-
-
-def team_fee_basis(event: Event, policy) -> str:
-    basis = (
-        event.team_fee_basis
-        or getattr(policy, "team_fee_basis_default", None)
-        or "per_participant"
-    )
-    return basis if basis in {"per_participant", "per_team"} else "per_participant"
 
 
 def team_seat_price(event: Event, policy) -> int:
@@ -260,48 +246,6 @@ async def _live_seat(
     ).scalars().first()
 
 
-async def _team_order(db: AsyncSession, team: Team) -> PaymentOrder | None:
-    """The order that pays for this team (``per_team`` basis).
-
-    It lives on ``Team.order_id`` so a leader change cannot orphan it. Older
-    rows are still found through the creator's seat until the backfill runs.
-    """
-    if team.order_id is not None:
-        return await db.get(PaymentOrder, team.order_id)
-    leader_reg = (
-        await db.execute(
-            select(Registration).where(
-                Registration.team_id == team.id,
-                Registration.user_id == team.leader_id,
-            )
-        )
-    ).scalars().first()
-    if leader_reg is None or leader_reg.order_id is None:
-        return None
-    order = await db.get(PaymentOrder, leader_reg.order_id)
-    if order is not None:
-        team.order_id = order.id
-        team.paid_by_user_id = team.paid_by_user_id or leader_reg.user_id
-    return order
-
-
-async def _new_seat_order(
-    db: AsyncSession, team: Team, event: Event, user_id: uuid.UUID, amount_paise: int
-) -> PaymentOrder:
-    order = PaymentOrder(
-        edition_id=team.edition_id,
-        user_id=user_id,
-        purpose="registration",
-        amount_paise=amount_paise,
-        status="created",
-        notes={"teamId": str(team.id), "eventId": str(event.id), "kind": "team_seat"},
-    )
-    db.add(order)
-    await db.flush()
-    from app.services.payments import attach_gateway_order
-
-    await attach_gateway_order(db, order)
-    return order
 
 
 async def _ensure_seat(
@@ -344,7 +288,6 @@ async def _attach_seat(
     policy,
 ) -> tuple[Registration | None, PaymentOrder | None]:
     """Give the member one seat on this team, priced by the quote not the team."""
-    basis = team_fee_basis(event, policy)
     if seat is None:
         seat, order = await _ensure_seat(
             db, None, user_id, await db.get(ConventionEdition, team.edition_id), event
@@ -355,42 +298,13 @@ async def _attach_seat(
         order = None
 
     seat.team_id = team.id
-    seat.price_basis = seat.price_basis or (
-        "team_per_team" if basis == "per_team" else "team_per_participant"
-    )
+    seat.price_basis = seat.price_basis or "team_per_participant"
     # Keep ``included`` so the pass allowance still recognises the seat; every
     # other team seat is reported as a team seat even when it is free.
     if seat.kind != "included":
         seat.kind = "team"
 
-    # A per-team entry is paid once. If the caller's seat already carries a paid
-    # order, that order becomes the team order; a rider joins without paying.
-    if basis == "per_team":
-        team_order = await _team_order(db, team)
-        if team_order is None and seat.order_id is not None:
-            candidate = await db.get(PaymentOrder, seat.order_id)
-            if candidate is not None:
-                team.order_id = candidate.id
-                team.paid_by_user_id = user_id
-                team_order = candidate
-        if team_order is not None:
-            if team_order.status == "paid":
-                seat.status = "confirmed"
-                seat.reservation_expires_at = None
-                if seat.order_id != team_order.id:
-                    seat.fee_paise = 0
-                    seat.order_id = None
-                await issue_for_registration(db, seat)
-                return seat, None
-            if user_id != team.leader_id:
-                # Ride the leader's open payment without being asked to pay it.
-                seat.order_id = team_order.id
-                seat.fee_paise = 0
-                seat.status = "reserved"
-                seat.reservation_expires_at = datetime.now(UTC) + timedelta(
-                    minutes=int(getattr(policy, "hold_minutes", 30) or 30)
-                )
-                return seat, None
+    # Every member pays for their own seat; there is no shared team order.
     return seat, order
 
 
@@ -441,32 +355,19 @@ async def pending_team_payment(
 ) -> PaymentOrder | None:
     """The open order that confirms a seat on this team.
 
-    For ``per_team`` events only the leader pays; an invited member never sees
-    a bill or Pay button. For ``per_participant`` events every member pays their
-    own seat, so the newest open seat order is returned when the caller has no
-    order of their own.
+    Every member pays for their own seat, so this returns the caller's own open
+    seat order (or the newest open seat order when no user is given).
     """
-    event = await db.get(Event, team.event_id)
-    policy = await current_policy(db, team.edition_id)
-    basis = team_fee_basis(event, policy) if event else "per_participant"
-    if basis == "per_team" and user_id is not None and user_id != team.leader_id:
-        return None
-    if team.order_id is not None:
-        order = await db.get(PaymentOrder, team.order_id)
-        if order is not None and order.status == "created":
-            return order
-        return None
     stmt = select(Registration).where(
         Registration.team_id == team.id,
         Registration.status == "reserved",
         Registration.order_id.is_not(None),
     )
-    seat = None
     if user_id is not None:
         seat = (
             await db.execute(stmt.where(Registration.user_id == user_id))
         ).scalars().first()
-    elif basis != "per_team":
+    else:
         seat = (await db.execute(stmt)).scalars().first()
     if seat is None or seat.order_id is None:
         return None
@@ -479,87 +380,6 @@ async def pending_team_payment(
 # --------------------------------------------------------------------------- #
 # Teardown and leadership
 # --------------------------------------------------------------------------- #
-async def _cancel_seat(
-    db: AsyncSession,
-    reg: Registration,
-    *,
-    reason: str,
-    refunded_orders: set[uuid.UUID] | None = None,
-    method: str = "refund",
-    preserve_orders: set[uuid.UUID] | None = None,
-) -> bool:
-    """Cancel one team seat, revoke its ticket and settle its own money."""
-    if reg.status != "cancelled":
-        reg.status = "cancelled"
-        reg.cancelled_at = datetime.now(UTC)
-        reg.cancelled_by = "system"
-        reg.cancellation_reason = reason[:500]
-    await revoke_for_registration(db, reg.id)
-    if reg.order_id is None:
-        return False
-    order = await db.get(PaymentOrder, reg.order_id)
-    if order is None or order.status != "paid":
-        return False
-    if preserve_orders and order.id in preserve_orders:
-        # The order pays for a team that is still running: the seat goes, the
-        # money stays with the teammates who are still on the roster.
-        return False
-    # One order can pay for several seats (``per_team``): refund it only when no
-    # other live seat still claims it.
-    still_claimed = (
-        await db.execute(
-            select(func.count(Registration.id)).where(
-                Registration.order_id == order.id,
-                Registration.id != reg.id,
-                Registration.status.in_(("confirmed", "reserved", "pending")),
-            )
-        )
-    ).scalar() or 0
-    if still_claimed:
-        return False
-    if refunded_orders is not None:
-        if order.id in refunded_orders:
-            return False
-        refunded_orders.add(order.id)
-    already_committed = int(
-        (
-            await db.execute(
-                select(func.coalesce(func.sum(Refund.amount_paise), 0)).where(
-                    Refund.order_id == order.id,
-                    Refund.status.in_(("pending", "processing", "processed")),
-                )
-            )
-        ).scalar()
-        or 0
-    )
-    available = max(0, int(order.amount_paise) - already_committed)
-    if available <= 0:
-        return True
-    try:
-        from app.services.payments import refund_order
-
-        await refund_order(
-            db,
-            order,
-            amount_paise=available,
-            reason_code="team_disbanded",
-            reason_note=reason[:500],
-        )
-        return True
-    except Exception as exc:  # a gateway outage must not keep the money
-        logger.warning(
-            "team_seat_refund_failed order=%s error=%s", order.id, str(exc)[:200]
-        )
-        db.add(
-            Refund(
-                order_id=order.id,
-                amount_paise=available,
-                reason_code="team_disbanded",
-                reason_note=f"{reason} (gateway refund failed: {str(exc)[:200]})"[:500],
-                status="pending",
-            )
-        )
-        return False
 
 
 async def _teardown_team(db: AsyncSession, team: Team, *, reason: str) -> int:
@@ -669,7 +489,16 @@ async def create_team(
     event_id: uuid.UUID,
     name: str,
 ) -> Team:
-    event = await db.get(Event, event_id)
+    # Locked read: a roster must not be created against an event that is being
+    # cancelled right now (close_event takes the same row lock).
+    event = (
+        await db.execute(
+            select(Event)
+            .where(Event.id == event_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
     if event is None or event.edition_id != edition.id:
         raise NotFound("Event not found.")
     if event.format != "team":
@@ -743,7 +572,12 @@ async def join_team(
     user_id: uuid.UUID,
     edition: ConventionEdition,
     code: str,
-) -> Team:
+) -> tuple[Team, bool]:
+    """Join a team. Returns ``(team, already_member)``.
+
+    Re-joining the team you are already on used to look identical to joining it
+    for the first time.
+    """
     needle = (code or "").strip()
     team = (
         await db.execute(
@@ -770,14 +604,26 @@ async def join_team(
 
     # Lock the team row so a burst of joins cannot overshoot team_max_size.
     team = (
-        await db.execute(select(Team).where(Team.id == team.id).with_for_update())
+        await db.execute(
+            select(Team)
+            .where(Team.id == team.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
     ).scalar_one_or_none()
     if team is None or team.status not in LIVE_TEAM_STATUSES:
         raise NotFound("Team with that invite code not found.")
 
     if not accepting_bookings(edition):
         raise Conflict("This convention is no longer accepting new bookings.")
-    event = await db.get(Event, team.event_id)
+    event = (
+        await db.execute(
+            select(Event)
+            .where(Event.id == team.event_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
     if team.status == "locked":
         raise Conflict("This team roster has been locked by the team leader.")
     if event is None or not event_open(event):
@@ -789,19 +635,6 @@ async def join_team(
     if policy.team_members_require_pass:
         if not await _pass_active(db, user_id, edition.id):
             raise ValidationFailed("You must hold an active pass to join a team.")
-
-    if (
-        team_fee_basis(event, policy) == "per_team"
-        and team_seat_price(event, policy) > 0
-    ):
-        # The team fee is paid once, by the leader. Until it is in, there is
-        # nothing for a newcomer to ride on, so joining is refused rather than
-        # silently opening a second invoice for the same team.
-        team_order = await _team_order(db, team)
-        if team_order is not None and team_order.status != "paid":
-            raise Conflict(
-                "The team leader must complete payment before members can join this team."
-            )
 
     count = (
         await db.execute(
@@ -824,7 +657,7 @@ async def join_team(
     ).scalar_one_or_none()
     if existing_mem:
         if existing_mem.team_id == team.id:
-            return team
+            return team, True
         raise Conflict("You are already part of a team for this event.")
 
     seat = await _live_seat(db, user_id, event.id)
@@ -841,7 +674,7 @@ async def join_team(
     _require_member_seat(seat, event=event, team=team)
     await _refresh_formation(db, team, event)
     _touch_caches()
-    return team
+    return team, False
 
 
 async def leave_team(
@@ -901,46 +734,8 @@ async def leave_team(
     return new_leader
 
 
-async def _seat_for(
-    db: AsyncSession,
-    *,
-    team: Team,
-    event: Event,
-    user_id: uuid.UUID,
-    policy,
-    existing: Registration | None = None,
-) -> tuple[Registration, PaymentOrder | None]:
-    """Compatibility wrapper: attach a seat using the team's pricing rules."""
-    seat, order = await _attach_seat(
-        db,
-        team=team,
-        event=event,
-        user_id=user_id,
-        seat=existing,
-        policy=policy,
-    )
-    if seat is None:
-        raise ValidationFailed("Could not create a seat for this team.")
-    return seat, order
 
 
-async def _maybe_register_team(
-    db: AsyncSession, team: Team, event: Event, policy=None
-) -> None:
-    if policy is None:
-        policy = await current_policy(db, team.edition_id)
-    seat, _order = await _ensure_seat(
-        db, None, team.leader_id, await db.get(ConventionEdition, team.edition_id), event
-    )
-    if seat is not None:
-        await _attach_seat(
-            db,
-            team=team,
-            event=event,
-            user_id=team.leader_id,
-            seat=seat,
-            policy=policy,
-        )
 
 
 async def on_team_registration_cancelled(
@@ -1031,41 +826,10 @@ async def get_team(db: AsyncSession, team_id: uuid.UUID) -> Team:
     return row
 
 
-async def team_registration(db: AsyncSession, team_id: uuid.UUID) -> Registration | None:
-    team = await db.get(Team, team_id)
-    stmt = select(Registration).where(Registration.team_id == team_id)
-    if team is not None:
-        leader_row = (
-            await db.execute(stmt.where(Registration.user_id == team.leader_id))
-        ).scalars().first()
-        if leader_row is not None:
-            return leader_row
-    return (await db.execute(stmt)).scalars().first()
 
 
-async def member_counts(db: AsyncSession, team_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
-    if not team_ids:
-        return {}
-    rows = list(
-        (
-            await db.execute(
-                select(TeamMember.team_id, func.count(TeamMember.id))
-                .where(TeamMember.team_id.in_(team_ids))
-                .group_by(TeamMember.team_id)
-            )
-        ).all()
-    )
-    return {tid: count for tid, count in rows}
 
 
-async def team_seats(db: AsyncSession, event_id: uuid.UUID) -> int:
-    return (
-        await db.execute(
-            select(func.count(TeamMember.id))
-            .join(Team, TeamMember.team_id == Team.id)
-            .where(Team.event_id == event_id, Team.status.in_(LIVE_TEAM_STATUSES))
-        )
-    ).scalar() or 0
 
 
 async def toggle_team_lock(db: AsyncSession, user_id: uuid.UUID, team_id: uuid.UUID) -> Team:
@@ -1137,7 +901,7 @@ async def invite_preview(db: AsyncSession, code: str) -> dict:
             "venue": event.venue_room,
             "baseValuePaise": int(event.base_value_paise or 0),
             "listPaise": int(event.addon_price_paise or 0),
-            "teamBasis": team_fee_basis(event, policy),
+            "teamBasis": "per_participant",
         },
         "edition": {"id": str(edition.id) if edition else None, "slug": edition.slug if edition else None},
     }
@@ -1152,7 +916,6 @@ __all__ = [
     "normalize_team_name",
     "pending_team_payment",
     "promote_or_disband",
-    "team_fee_basis",
     "team_seat_price",
     "invite_code",
     "list_for_user",
@@ -1160,13 +923,9 @@ __all__ = [
     "_pass_active",
     "create_team",
     "join_team",
-    "_maybe_register_team",
     "leave_team",
     "toggle_team_lock",
     "rotate_invite",
     "get_team",
-    "team_registration",
-    "member_counts",
-    "team_seats",
     "validate_team_name",
 ]

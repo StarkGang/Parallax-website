@@ -929,6 +929,7 @@ async def _snapshot_impl(
     # Orders (M7)
     orders = [
         {
+            "order_id": str(o.id),
             "purpose": o.purpose,
             "amount_paise": int(o.amount_paise or 0),
             "status": o.status,
@@ -1219,7 +1220,20 @@ def _i6_refund_rows_agree(snap: Snapshot) -> None:
     # refund rows use "processed" / "failed" / "pending" / "processing"; the
     # registration's refund_status uses "completed" / "failed" / "initiated" /
     # "processing" / "not_initiated". Compare them correctly.
-    rows = snap.refunds
+    # Only the pass's own orders speak for the registration record. A refund on
+    # an add-on event seat is tracked on that seat's order and never touches the
+    # pass, so counting it here reported a disagreement that did not exist.
+    pass_order_ids = {
+        str(o["order_id"])
+        for o in snap.orders
+        if o.get("purpose")
+        in ("college_registration", "college_registration_delta", "pass")
+    }
+    rows = (
+        [r for r in snap.refunds if str(r["order_id"]) in pass_order_ids]
+        if pass_order_ids
+        else snap.refunds
+    )
     processed = [r for r in rows if r["status"] == "processed"]
     failed = [r for r in rows if r["status"] == "failed"]
     pending = [r for r in rows if r["status"] in ("pending", "processing")]

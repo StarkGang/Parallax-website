@@ -45,6 +45,9 @@ os.environ["DEV_PARTICIPANT_EMAIL"] = "participant@parallax.local"
 # disabled (mock pay paths only); this secret is only consulted by the webhook
 # route, which the registration suite drives with a real HMAC signature.
 os.environ["RAZORPAY_WEBHOOK_SECRET"] = "test_webhook_secret_at_least_16_bytes"
+# Maintenance cron routes accept this shared token (X-Cron-Token header) so the
+# scheduler path is exercised the way a deployment configures it.
+os.environ["MAINTENANCE_CRON_TOKEN"] = "test-cron-token-0123456789abcdef"
 
 from app.core.config import get_settings
 from app.db.base import Base

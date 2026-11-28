@@ -159,7 +159,13 @@ async def resolve_session(
             raise Unauthenticated("Your session has expired. Sign in again.")
         return None
     if user.status != "active":
-        raise Unauthenticated("This account is not active.")
+        # 401 on purpose: the session is dead, so the client must sign in again
+        # rather than retry with the same cookie. The distinct code lets the
+        # portal say "suspended" instead of "session expired".
+        raise Unauthenticated(
+            "This account is not active. Contact the registration desk.",
+            code="ACCOUNT_SUSPENDED" if user.status == "suspended" else "ACCOUNT_INACTIVE",
+        )
 
     # Slide the idle window forward at most once a minute; the hard cap never
     # moves. This is deliberately *not* flushed on the request's session: a

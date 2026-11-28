@@ -1,51 +1,86 @@
 import { useEffect, useRef } from 'react';
 import Lenis from 'lenis';
 import gsap from 'gsap';
+import { useGSAP } from '@gsap/react';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import { SplitText } from 'gsap/SplitText';
+import { DrawSVGPlugin } from 'gsap/DrawSVGPlugin';
+import { MotionPathPlugin } from 'gsap/MotionPathPlugin';
+import { MorphSVGPlugin } from 'gsap/MorphSVGPlugin';
+import { ScrambleTextPlugin } from 'gsap/ScrambleTextPlugin';
+import { Draggable } from 'gsap/Draggable';
+import { InertiaPlugin } from 'gsap/InertiaPlugin';
+import { Observer } from 'gsap/Observer';
+import { CustomEase } from 'gsap/CustomEase';
+import { Flip } from 'gsap/Flip';
+import { Physics2DPlugin } from 'gsap/Physics2DPlugin';
 
-gsap.registerPlugin(ScrollTrigger);
+gsap.registerPlugin(
+  useGSAP,
+  ScrollTrigger,
+  SplitText,
+  DrawSVGPlugin,
+  MotionPathPlugin,
+  MorphSVGPlugin,
+  ScrambleTextPlugin,
+  Draggable,
+  InertiaPlugin,
+  Observer,
+  CustomEase,
+  Flip,
+  Physics2DPlugin,
+);
+
+// One house ease set, used by every page so motion reads as one system.
+CustomEase.create('px-out', '0.16, 1, 0.3, 1');
+CustomEase.create('px-brake', '0.7, 0, 0.2, 1');
+
+gsap.defaults({ ease: 'px-out', duration: 0.8 });
+
+export const prefersReducedMotion = () =>
+  typeof window !== 'undefined' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+export const isFinePointer = () =>
+  typeof window === 'undefined' || window.matchMedia('(pointer: fine)').matches;
 
 let globalLenis = null;
 
 /**
- * Initializes Lenis smooth scrolling and synchronizes it with GSAP's ScrollTrigger.
+ * Lenis owns the scroll, GSAP's ticker drives it, ScrollTrigger reads it.
+ * lagSmoothing is disabled so a long frame never desyncs the two clocks.
  */
 export function initSmoothScroll() {
   if (typeof window === 'undefined') return () => {};
 
-  if (globalLenis) {
-    globalLenis.destroy();
-  }
+  if (globalLenis) globalLenis.destroy();
 
-  // Touch devices (Android especially) keep native momentum scrolling: Lenis
-  // wheel smoothing is for fine pointers only, so touch scrolling never fights
-  // the OS or the collapsing address bar.
-  const finePointer =
-    typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: fine)').matches : true;
+  const finePointer = isFinePointer();
 
   const lenis = new Lenis({
-    duration: 1.15,
+    duration: 1.05,
     easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
     smoothWheel: finePointer,
     syncTouch: false,
-    touchMultiplier: finePointer ? 1.5 : 1,
+    touchMultiplier: finePointer ? 1.4 : 1,
   });
 
   globalLenis = lenis;
   window.__lenis = lenis;
 
-  // Sync with GSAP ScrollTrigger
   lenis.on('scroll', ScrollTrigger.update);
 
-  const tickerCallback = (time) => {
-    lenis.raf(time * 1000);
-  };
-
-  gsap.ticker.add(tickerCallback);
+  const raf = (time) => lenis.raf(time * 1000);
+  gsap.ticker.add(raf);
   gsap.ticker.lagSmoothing(0);
 
+  const refresh = () => ScrollTrigger.refresh();
+  document.fonts?.ready?.then(refresh);
+  window.addEventListener('load', refresh);
+
   return () => {
-    gsap.ticker.remove(tickerCallback);
+    window.removeEventListener('load', refresh);
+    gsap.ticker.remove(raf);
     lenis.destroy();
     globalLenis = null;
     window.__lenis = null;
@@ -53,94 +88,75 @@ export function initSmoothScroll() {
 }
 
 /**
- * React hook to enable Tathva-style 3D mouse tilt and dynamic glare effect on a container.
+ * Pointer tilt with quickTo: one tween per axis, no tween churn on mousemove.
  */
 export function useCardTilt({ maxTilt = 12, perspective = 1000, scale = 1.02 } = {}) {
   const ref = useRef(null);
 
   useEffect(() => {
     const el = ref.current;
-    if (!el) return undefined;
+    if (!el || prefersReducedMotion()) return undefined;
 
-    const coarse =
-      typeof window.matchMedia === 'function'
-        ? window.matchMedia('(pointer: coarse)').matches
-        : false;
-
-    const apply = (x, y) => {
-      // x, y are normalised to roughly [-0.5, 0.5] around the card centre.
-      gsap.to(el, {
-        rotateX: -y * maxTilt * 2,
-        rotateY: x * maxTilt * 2,
-        scale,
-        transformPerspective: perspective,
-        transformStyle: 'preserve-3d',
-        ease: 'power1.out',
-        duration: 0.25,
-      });
-      el.style.setProperty('--mouse-x', `${(x + 0.5) * 100}%`);
-      el.style.setProperty('--mouse-y', `${(y + 0.5) * 100}%`);
-    };
-
-    const reset = () => {
-      gsap.to(el, {
-        rotateX: 0,
-        rotateY: 0,
-        scale: 1,
-        ease: 'power2.out',
-        duration: 0.5,
-      });
-    };
-
-    if (coarse) {
-      // Touch devices have no hover: drive the tilt from device orientation so
-      // cards still feel alive. Android Chrome exposes this without a prompt.
-      let baseGamma = null;
-      let baseBeta = null;
-      const onOrient = (e) => {
-        if (e.gamma == null || e.beta == null) return;
-        if (baseGamma === null) {
-          baseGamma = e.gamma;
-          baseBeta = e.beta;
-        }
-        const x = Math.max(-0.5, Math.min(0.5, (e.gamma - baseGamma) / 60));
-        const y = Math.max(-0.5, Math.min(0.5, (e.beta - baseBeta) / 60));
-        apply(x, y);
-      };
-      window.addEventListener('deviceorientation', onOrient, { passive: true });
-      return () => window.removeEventListener('deviceorientation', onOrient);
+    if (!isFinePointer()) {
+      gsap.set(el, { transformPerspective: perspective, transformStyle: 'preserve-3d' });
+      return undefined;
     }
 
     let bounds = null;
+    const rotX = gsap.quickTo(el, 'rotateX', { duration: 0.4, ease: 'power3.out' });
+    const rotY = gsap.quickTo(el, 'rotateY', { duration: 0.4, ease: 'power3.out' });
+    const sc = gsap.quickTo(el, 'scale', { duration: 0.4, ease: 'power3.out' });
 
-    const onMouseEnter = () => {
+    gsap.set(el, { transformPerspective: perspective, transformStyle: 'preserve-3d' });
+
+    const onEnter = () => {
       bounds = el.getBoundingClientRect();
+      sc(scale);
     };
-
-    const onMouseMove = (e) => {
+    const onMove = (event) => {
       if (!bounds) bounds = el.getBoundingClientRect();
-      const x = (e.clientX - bounds.left) / bounds.width - 0.5;
-      const y = (e.clientY - bounds.top) / bounds.height - 0.5;
-      apply(x, y);
+      const x = (event.clientX - bounds.left) / bounds.width - 0.5;
+      const y = (event.clientY - bounds.top) / bounds.height - 0.5;
+      rotY(x * maxTilt * 2);
+      rotX(-y * maxTilt * 2);
+      el.style.setProperty('--mouse-x', `${(x + 0.5) * 100}%`);
+      el.style.setProperty('--mouse-y', `${(y + 0.5) * 100}%`);
     };
-
-    const onMouseLeave = () => {
+    const onLeave = () => {
       bounds = null;
-      reset();
+      rotX(0);
+      rotY(0);
+      sc(1);
     };
 
-    el.addEventListener('mouseenter', onMouseEnter);
-    el.addEventListener('mousemove', onMouseMove);
-    el.addEventListener('mouseleave', onMouseLeave);
+    el.addEventListener('mouseenter', onEnter);
+    el.addEventListener('mousemove', onMove);
+    el.addEventListener('mouseleave', onLeave);
 
     return () => {
-      el.removeEventListener('mouseenter', onMouseEnter);
-      el.removeEventListener('mousemove', onMouseMove);
-      el.removeEventListener('mouseleave', onMouseLeave);
+      el.removeEventListener('mouseenter', onEnter);
+      el.removeEventListener('mousemove', onMove);
+      el.removeEventListener('mouseleave', onLeave);
     };
   }, [maxTilt, perspective, scale]);
 
   return ref;
 }
 
-export { gsap, ScrollTrigger, Lenis };
+export {
+  gsap,
+  useGSAP,
+  ScrollTrigger,
+  SplitText,
+  DrawSVGPlugin,
+  MotionPathPlugin,
+  MorphSVGPlugin,
+  ScrambleTextPlugin,
+  Draggable,
+  InertiaPlugin,
+  Observer,
+  CustomEase,
+  Flip,
+  Physics2DPlugin,
+  Lenis,
+};

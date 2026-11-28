@@ -18,6 +18,7 @@ from app.core.permissions import (
     highest_role,
     requires_mfa,
 )
+from app.core.security import constant_compare
 from app.core.sessions import SessionContext, resolve_session
 from app.db.session import get_db
 from app.models.user import (
@@ -208,13 +209,64 @@ def unauthenticated() -> None:
     raise Unauthenticated("Sign in to continue.")
 
 
+def cron_token_ok(request: Request) -> bool:
+    """True when the caller presented the configured maintenance cron token.
+
+    Automation (a platform scheduler) holds no user session, so maintenance
+    routes accept either a signed-in staff member with the right permission or
+    this shared secret in the `X-Cron-Token` header. The comparison is
+    constant-time, and an unset configuration never authenticates anyone.
+    """
+    settings = get_settings()
+    expected = (settings.maintenance_cron_token or "").strip()
+    if not expected:
+        return False
+    supplied = (request.headers.get("x-cron-token") or "").strip()
+    if not supplied:
+        return False
+    return constant_compare(supplied, expected)
+
+
+def require_permission_or_cron(permission: str):
+    """Permission gate that also accepts the maintenance cron token.
+
+    The cron token is checked first: a scheduler holds no user session, so
+    requiring one before looking at the header would lock automation out. A
+    token caller bypasses the staff permission but nothing else - the request
+    still passes the body-limit, origin and host middleware, and the token only
+    unlocks the maintenance routes that opt into this gate.
+    """
+
+    async def dependency(
+        request: Request, db: AsyncSession = Depends(get_db)
+    ) -> AuthContext | None:
+        if cron_token_ok(request):
+            request.state.actor_role = "cron"
+            return None
+        ctx = await current_context(request, db)
+        edition_id = edition_id_from_request(request)
+        if not (
+            ctx.has(permission, edition_id)
+            or (edition_id is None and ctx.has_global(permission))
+        ):
+            raise Forbidden("You do not have access to this action.")
+        request.state.actor_role = ctx.role_for(edition_id) or (
+            ctx.roles[0] if ctx.roles else None
+        )
+        return ctx
+
+    return dependency
+
+
 __all__ = [
     "AuthContext",
+    "cron_token_ok",
     "current_context",
     "current_user",
     "edition_id_from_request",
     "optional_context",
     "require_permission",
+    "require_permission_or_cron",
     "require_any_permission",
     "require_min_role",
     "Role",

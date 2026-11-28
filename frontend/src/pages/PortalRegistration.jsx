@@ -31,6 +31,8 @@ import { date, dateTime, fileSize, money } from '../lib/format.js';
 import { openCheckout } from '../lib/razorpay.js';
 import { resolveImageUrl } from '../lib/imageUrl.js';
 import { FOOD_OPTIONS, GENDER_OPTIONS, foodLabel, genderLabel } from '../lib/attendee.js';
+import { useGSAP } from '../lib/motion.js';
+import { pulse, usePortalStagger } from '../lib/motion/portal.js';
 import { ISTE, LOGO, NSSCE } from './Public.jsx';
 import { BrandedQr } from '../components/BrandedQr.jsx';
 import ParallaxIdCard from '../components/ParallaxIdCard.jsx';
@@ -222,7 +224,7 @@ function DocumentPreview({ open, document, editionId, onClose }) {
           <img
             src={url}
             alt={document.label || 'Document Preview'}
-            style={{ maxWidth: '100%', maxHeight: '70vh', transform: `scale(${zoom})`, transformOrigin: 'top center', transition: 'transform 150ms ease' }}
+            style={{ maxWidth: '100%', maxHeight: '70vh', transform: `scale(${zoom})`, transformOrigin: 'top center', transition: 'transform 0.4s cubic-bezier(0.16, 1, 0.3, 1)' }}
           />
         ) : (
           <p className="muted">Preview unavailable.</p>
@@ -247,13 +249,30 @@ function DocumentUploadCard({
   onSubmitLink,
 }) {
   const inputRef = useRef(null);
+  const cardRef = useRef(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [showLinkInput, setShowLinkInput] = useState(false);
   const [linkValue, setLinkValue] = useState('');
   const [savingLink, setSavingLink] = useState(false);
 
   const isUploading = Boolean(localFile?.uploading);
-  const isUploaded = Boolean(serverDoc || localFile?.uploaded);
+  // A file that was picked but refused by the server must never render as
+  // "Attached": the old server document is still what the desk sees, so a
+  // failed re-upload used to look saved next to its own error message.
+  const isUploaded = localFile ? Boolean(localFile.uploaded) : Boolean(serverDoc);
+
+  // State-change pulse: when a file lands (drop or picker), the card gives one
+  // short scale breath. Border colour settles via the CSS transition in
+  // PortalMotion.css — GSAP owns transform, CSS owns colour.
+  const wasUploadedRef = useRef(false);
+  useGSAP(
+    () => {
+      if (isUploaded && !wasUploadedRef.current) pulse(cardRef.current, 1.02);
+      wasUploadedRef.current = isUploaded;
+    },
+    { dependencies: [isUploaded] },
+  );
+
   const fileName = localFile?.name || serverDoc?.originalName;
   const fileSizeStr = localFile?.size
     ? fileSize(localFile.size)
@@ -274,11 +293,15 @@ function DocumentUploadCard({
     e.preventDefault();
     setIsDragOver(false);
     const file = e.dataTransfer.files?.[0];
-    if (file) onSelectFile(file);
+    if (file) {
+      pulse(cardRef.current, 1.02);
+      onSelectFile(file);
+    }
   };
 
   return (
     <div
+      ref={cardRef}
       className={`reg-upload-card ${isUploaded ? 'is-uploaded' : ''} ${isDragOver ? 'is-dragover' : ''}`}
       onDragOver={(e) => {
         e.preventDefault();
@@ -570,8 +593,6 @@ export function PortalRegistration() {
   const [payment, setPayment] = useState(null);
   const [fileState, setFileState] = useState({});
   const [localRegistration, setLocalRegistration] = useState(null);
-  const [changeSheet, setChangeSheet] = useState(false);
-  const [changeForm, setChangeForm] = useState({ categoryId: '', note: '' });
   const [showIdCard, setShowIdCard] = useState(false);
   const [broadcastPrompt, setBroadcastPrompt] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -628,6 +649,12 @@ export function PortalRegistration() {
     (r) => r.status === 'confirmed' || r.status === 'reserved'
   );
   const config = query.data?.data;
+
+  // The pass page loads async, so the route-level stagger can not see it.
+  // When the registration payload lands, the stepper and the upload cards
+  // rise in sequence (in-view nodes play at once, below-fold on scroll).
+  usePortalStagger('.portal-stepper-grid > *', [Boolean(query.data)]);
+  usePortalStagger('.reg-upload-card', [Boolean(query.data)]);
   const policy = config?.policy || edition?.policy || {};
   const includedCount = Number.isFinite(policy.includedEventCount) ? policy.includedEventCount : null;
   const includedMode = policy.includedSelectionMode === 'exact' ? 'exactly' : 'up to';
@@ -829,12 +856,13 @@ export function PortalRegistration() {
   }, [isPaid, broadcastUrl, editionId, registration?.id]);
   // Perks read as confirmed only once the desk approved the pass.
   const perksConfirmed = registration?.verificationStatus === 'approved';
-  const isRefundDone =
-    registration?.paymentStatus === 'refunded' || registration?.refundStatus === 'completed';
-  // A full rejection (or a completed refund) kills the pass: the backend has
-  // already cancelled it and revoked its ticket, so the portal must not render
-  // an entry card. The bill/receipt stays available either way.
-  const isRejected = registration?.verificationStatus === 'rejected' || isRefundDone;
+  // A full refund (paymentStatus="refunded") kills the pass.
+  // A partial refund (refundStatus="completed" but paymentStatus still "paid") does NOT —
+  // the attendee kept their entitlement for the unreturned portion.
+  const isFullyRefunded = registration?.paymentStatus === 'refunded';
+  const isRefundDone = isFullyRefunded; // kept for receipt/billing display
+  // A full rejection or a full refund kills the pass. Partial refunds do not.
+  const isRejected = registration?.verificationStatus === 'rejected' || isFullyRefunded;
   const needsResubmission = registration?.verificationStatus === 'resubmission_required';
   const compliance = registration?.compliance;
   const passStatus = passQuery.data?.data?.status;
@@ -943,17 +971,8 @@ export function PortalRegistration() {
   const selectedCategory =
     categories.find((item) => item.id === form.categoryId) || registration?.category || categories[0];
 
-  const targetRequirements = registration?.categoryChange?.toCategory?.requiredDocuments || [];
   const requirements = isPaid
-    ? [
-        ...(registration?.documentRequirements || []),
-        ...targetRequirements.filter(
-          (item) =>
-            !(registration?.documentRequirements || []).some(
-              (existing) => existing.type === item.type,
-            ),
-        ),
-      ]
+    ? registration?.documentRequirements || []
     : selectedCategory?.requiredDocuments || [];
 
   const documentFor = (type) =>
@@ -976,8 +995,19 @@ export function PortalRegistration() {
     form.foodPreference
   );
 
+  // A paid or approved pass is locked (the desk owns every field), so the
+  // profile save always answers 409 REGISTRATION_LOCKED there. Re-uploading
+  // documents is exactly what the desk asks for in that state, and the
+  // document endpoints never need the profile, so skip the save instead of
+  // reporting its refusal as an upload failure.
+  const isProfileLocked =
+    Boolean(registration) &&
+    (registration.verificationStatus === 'approved' ||
+      ['paid', 'completed', 'refunded'].includes(registration.paymentStatus));
+
   // Auto-save draft profile before uploading file so upload never fails on empty fields
   const ensureProfileSaved = async (overrideCatId) => {
+    if (isProfileLocked) return registration;
     const activeCategoryId = overrideCatId || form.categoryId || categories.find((item) => item.enabled)?.id || categories[0]?.id;
     if (!activeCategoryId) throw new Error('Please choose a pass tier first.');
     const body = await registrationApi.saveProfile(editionId, {
@@ -1089,7 +1119,7 @@ export function PortalRegistration() {
           ...prev[docType],
           uploading: false,
           uploaded: false,
-          error: allowDriveLinks
+          error: allowDriveLinks && err.code !== 'REGISTRATION_LOCKED'
             ? `${err.message || 'Upload failed.'} Please upload to Google Drive (Anyone with the link) and paste the exact file URL below.`
             : err.message || 'Upload failed. Please check file and retry.',
         },
@@ -1248,25 +1278,6 @@ export function PortalRegistration() {
     } catch (err) {
       setMessage({ tone: 'error', text: err.message || 'Checkout failed.' });
       setPayStage(null);
-    } finally {
-      setBusy('');
-    }
-  };
-
-  const requestCategoryChange = async (e) => {
-    e.preventDefault();
-    setBusy('change');
-    setMessage(null);
-    try {
-      await registrationApi.requestCategoryChange(editionId, {
-        categoryId: changeForm.categoryId,
-        note: changeForm.note || null,
-      });
-      setChangeSheet(false);
-      setChangeForm({ categoryId: '', note: '' });
-      refresh('Category change request submitted for review.');
-    } catch (err) {
-      setMessage({ tone: 'error', text: err.message });
     } finally {
       setBusy('');
     }
@@ -1706,11 +1717,6 @@ export function PortalRegistration() {
               >
                 View & Print Receipt
               </Button>
-              {registration.canChangeCategory ? (
-                <Button onClick={() => setChangeSheet(true)} variant="ghost">
-                  Request Category Change
-                </Button>
-              ) : null}
               {broadcastUrl ? (
                 <a
                   href={broadcastUrl}
@@ -1725,28 +1731,6 @@ export function PortalRegistration() {
               ) : null}
             </div>
           </div>
-
-          {/* Category change decision: the desk's answer must be visible to
-              the participant, otherwise requests disappear into a void. */}
-          {registration.categoryChange ? (
-            <Panel>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
-                <div>
-                  <Eyebrow>CATEGORY CHANGE REQUEST</Eyebrow>
-                  <p className="muted" style={{ margin: '4px 0 0 0', fontSize: '13px' }}>
-                    Requested move to <b style={{ color: '#e2e8f0' }}>{registration.categoryChange.toCategory?.name || 'selected category'}</b>
-                    {registration.categoryChange.requestedAt ? ` · ${date(registration.categoryChange.requestedAt)}` : ''}
-                  </p>
-                </div>
-                <StatusPill value={registration.categoryChange.status} />
-              </div>
-              {registration.categoryChange.adminNote ? (
-                <p style={{ margin: 0, fontSize: '13px', color: '#cbd5e1', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '10px', padding: '12px 14px' }}>
-                  <b style={{ color: '#94a3b8' }}>Desk note:</b> {registration.categoryChange.adminNote}
-                </p>
-              ) : null}
-            </Panel>
-          ) : null}
 
           {/* Uploaded Documents Status */}
           <Panel>
@@ -2442,51 +2426,6 @@ export function PortalRegistration() {
         })()}
         slow={slowPayment}
       />
-
-      <Sheet
-        open={changeSheet}
-        title="Request a Category Change"
-        onClose={() => setChangeSheet(false)}
-        eyebrow="Ticket Update"
-      >
-        <form className="admin-form" onSubmit={requestCategoryChange}>
-          <p className="muted" style={{ fontSize: '13px' }}>
-            To upgrade or change your pass tier, select the new category below. The registration desk will review and adjust any fee difference.
-          </p>
-          <Field label="New Category">
-            <select
-              value={changeForm.categoryId}
-              onChange={(e) => setChangeForm({ ...changeForm, categoryId: e.target.value })}
-              required
-            >
-              <option value="">Select Category</option>
-              {categories
-                .filter((cat) => cat.enabled && cat.id !== registration?.category?.id)
-                .map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name} · {money(cat.feePaise)}
-                  </option>
-                ))}
-            </select>
-          </Field>
-          <Field label="Reason for Change">
-            <textarea
-              rows="3"
-              value={changeForm.note}
-              onChange={(e) => setChangeForm({ ...changeForm, note: e.target.value })}
-              placeholder="e.g. Recently received ISTE Membership card..."
-            />
-          </Field>
-          <div className="sheet-actions">
-            <Button variant="ghost" onClick={() => setChangeSheet(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy === 'change' || !changeForm.categoryId} icon={ArrowRight}>
-              {busy === 'change' ? 'Submitting...' : 'Submit Request'}
-            </Button>
-          </div>
-        </form>
-      </Sheet>
 
       {/* Interactive ID Card Sheet */}
       <Sheet

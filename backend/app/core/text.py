@@ -62,3 +62,28 @@ def safe_filename(value: str | None, *, fallback: str = "document.bin") -> str:
     ).strip()
     return (cleaned or fallback)[:160]
 
+
+def safe_link_url(value: str | None) -> str | None:
+    """Validate a staff-entered URL that will be rendered as a link target.
+
+    Only https, http and site-relative paths survive. Anything else -
+    `javascript:`, `data:`, `vbscript:` and friends - is rejected at write time
+    so the invariant does not depend on every rendering framework staying
+    alert (React already blocks javascript: URLs; email templates and future
+    native consumers may not).
+    """
+    if value is None:
+        return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    lowered = raw.lower()
+    # Control characters can smuggle a scheme past naive checks; refuse them.
+    if any(ord(ch) < 0x20 for ch in raw):
+        raise ValueError("URLs cannot contain control characters.")
+    if lowered.startswith(("https://", "http://")):
+        return raw
+    if raw.startswith("/") and not raw.startswith("//"):
+        return raw
+    raise ValueError("Use an https:// or http:// URL, or a site-relative path starting with /.")
+

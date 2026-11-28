@@ -11,7 +11,7 @@
 }
 
 html {
-  scroll-behavior: smooth;
+
 }
 
 body {
@@ -1112,7 +1112,8 @@ select option:disabled {
   border-radius: 20px;
   background: #0b0e15;
   box-shadow: 0 40px 100px -20px rgba(0, 0, 0, 0.95);
-  animation: rise 0.35s var(--ease) both;
+  /* Entrance is choreographed by GSAP in ui.jsx (Sheet) — a CSS animation
+     here would fight it for the same transform/opacity frames. */
   margin: auto;
 }
 

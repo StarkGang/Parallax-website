@@ -2345,6 +2345,642 @@ html.lenis, html.lenis body {
   margin-bottom: 0;
 }
 
+/* ---- Home manifesto: the breath between hero and paths (TTM-style) ----
+   REPLACED by the how-block + toolkit-block ports below (kept rule removed). */
+
+/* ---- "How it works" — faithful port of ttm.supply .uspsBlock.
+   Cream band breaking the dark rhythm; their exact palette, geometry and
+   staggered .inview reveal (observer adds the class once, -10% margin). ---- */
+.how-block {
+  position: relative;
+  background: #f3f3ed;
+  color: #171717;
+  padding: clamp(72px, 9vw, 150px) clamp(20px, 6vw, 96px);
+  overflow: hidden;
+}
+
+.how-inner {
+  max-width: 1180px;
+  margin: 0 auto;
+}
+
+.how-intro {
+  text-align: center;
+  padding-bottom: clamp(20px, 2.6vw, 50px);
+}
+
+.how-subtitle {
+  font-size: clamp(14px, 1.2vw, 23px);
+  font-weight: 600;
+  margin-bottom: clamp(10px, 0.9vw, 18px);
+  opacity: 0;
+  transform: translateY(24px);
+  transition:
+    opacity 0.45s cubic-bezier(0.65, 0, 0.35, 1) 0.15s,
+    transform 0.45s cubic-bezier(0.65, 0, 0.35, 1) 0.15s;
+}
+
+.how-title {
+  margin: 0;
+  font-family: var(--display, inherit);
+  font-size: clamp(34px, 4.4vw, 84px);
+  line-height: 1.04;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+  opacity: 0;
+  transform: translateY(24px);
+  transition:
+    opacity 0.45s cubic-bezier(0.65, 0, 0.35, 1) 0.3s,
+    transform 0.45s cubic-bezier(0.65, 0, 0.35, 1) 0.3s;
+}
+
+.how-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(18px, 2.7vw, 52px);
+  margin-top: clamp(28px, 3.3vw, 64px);
+}
+
+.how-step {
+  padding-top: clamp(24px, 2.5vw, 48px);
+  border-top: 1px solid rgba(23, 23, 23, 0.12);
+  opacity: 0;
+  transform: translateY(24px);
+  transition:
+    opacity 0.6s cubic-bezier(0.65, 0, 0.35, 1),
+    transform 0.6s cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+.how-step:nth-child(1) {
+  transition-delay: 0.45s;
+}
+.how-step:nth-child(2) {
+  transition-delay: 0.6s;
+}
+.how-step:nth-child(3) {
+  transition-delay: 0.75s;
+}
+
+.how-number {
+  display: grid;
+  place-items: center;
+  width: clamp(40px, 3.7vw, 71px);
+  height: clamp(40px, 3.7vw, 71px);
+  border-radius: clamp(8px, 0.55vw, 11px);
+  font-weight: 500;
+  font-size: clamp(15px, 1.3vw, 25px);
+  margin-bottom: clamp(16px, 1.85vw, 36px);
+}
+
+.how-number.purple {
+  background: #dcd0ff;
+  color: #171717;
+}
+
+.how-number.yellow {
+  background: #ecaf30;
+  color: #171717;
+}
+
+.how-number.green {
+  background: #9cd696;
+  color: #171717;
+}
+
+.how-step-title {
+  font-size: clamp(17px, 1.39vw, 27px);
+  font-weight: 600;
+  margin-bottom: clamp(6px, 0.55vw, 11px);
+}
+
+.how-step-text {
+  font-size: clamp(13.5px, 1.3vw, 25px);
+  line-height: 1.55;
+  color: #86867f;
+}
+
+.how-actions {
+  text-align: center;
+  margin-top: clamp(30px, 3.7vw, 71px);
+  opacity: 0;
+  transform: translateY(24px);
+  transition:
+    opacity 0.45s cubic-bezier(0.65, 0, 0.35, 1) 0.85s,
+    transform 0.45s cubic-bezier(0.65, 0, 0.35, 1) 0.85s;
+}
+
+.how-cta {
+  display: inline-block;
+  min-width: clamp(180px, 16.7vw, 320px);
+  padding: 0 clamp(24px, 2.2vw, 43px);
+  line-height: clamp(48px, 3.9vw, 75px);
+  border-radius: clamp(4px, 0.46vw, 9px);
+  background: #dcd0ff;
+  color: #13261c;
+  font-size: clamp(14px, 0.875vw, 17px);
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    background-color 0.3s cubic-bezier(0.65, 0, 0.35, 1),
+    transform 0.3s cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+.how-cta:hover {
+  background: #cec0ff;
+  transform: translateY(-2px);
+}
+
+.how-cta:active {
+  transform: translateY(0) scale(0.98);
+}
+
+/* The reveal: .inview flips everything with their exact delay ladder. */
+.how-block.inview .how-subtitle,
+.how-block.inview .how-title,
+.how-block.inview .how-step,
+.how-block.inview .how-actions {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@media (max-width: 767px) {
+  .how-steps {
+    grid-template-columns: 1fr;
+    gap: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .how-subtitle,
+  .how-title,
+  .how-step,
+  .how-actions {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
+
+/* ---- Story band — faithful port of ttm.supply .aboutBlock.
+   Huge centered statement; inline avatars woven into the sentence (hover
+   spreads them on their spring curve and shows name tooltips); the middle
+   clause muted. Reveal: their .45s ladder (.15s subtitle / .3s title). ---- */
+.story-block {
+  position: relative;
+  z-index: 3;
+  /* Transparent: the fixed starfield behind the page shows through, like
+     every other section — no flat dark band. */
+  background: transparent;
+  text-align: center;
+  padding: clamp(72px, 8vw, 140px) clamp(20px, 6vw, 96px) clamp(32px, 3vw, 56px);
+  overflow: hidden;
+}
+
+.story-inner {
+  max-width: 1280px;
+  margin: 0 auto;
+}
+
+.story-subtitle {
+  font-size: clamp(15px, 1.1vw, 21px);
+  font-weight: 600;
+  color: #f3f3ed;
+  margin-bottom: clamp(12px, 1.85vw, 36px);
+  opacity: 0;
+  transform: translateY(24px);
+  transition:
+    opacity 0.45s cubic-bezier(0.65, 0, 0.35, 1) 0.15s,
+    transform 0.45s cubic-bezier(0.65, 0, 0.35, 1) 0.15s;
+}
+
+.story-title {
+  margin: 0 auto;
+  max-width: 79vw;
+  font-family: var(--display, inherit);
+  font-size: clamp(26px, 3.5vw, 67px);
+  font-weight: 600;
+  line-height: 1.19;
+  letter-spacing: -0.015em;
+  color: #f3f3ed;
+  opacity: 0;
+  transform: translateY(24px);
+  transition:
+    opacity 0.45s cubic-bezier(0.65, 0, 0.35, 1) 0.3s,
+    transform 0.45s cubic-bezier(0.65, 0, 0.35, 1) 0.3s;
+}
+
+.story-title .story-muted {
+  color: #86867f;
+}
+
+/* Inline avatar cluster — their exact hover mechanics: each person slides
+   out from the centre on a spring, name tooltip rises. */
+.story-people {
+  position: relative;
+  display: inline-flex;
+  vertical-align: middle;
+  margin: -0.2em 0.2em 0;
+}
+
+.story-people::before {
+  content: '';
+  position: absolute;
+  inset: 0 -0.4em;
+}
+
+.story-person {
+  position: relative;
+  display: block;
+  flex: none;
+  text-decoration: none;
+  transition: transform 0.7s cubic-bezier(0.3, 1.3, 0.4, 1);
+}
+
+.story-person + .story-person {
+  margin-left: -0.5em;
+}
+
+.story-people:hover .story-person {
+  transform: translateX(calc((var(--i, 0) - (var(--n, 1) - 1) / 2) * 0.6em));
+}
+
+.story-people:hover .story-person:hover {
+  z-index: 2;
+}
+
+.story-person img {
+  display: block;
+  width: 1.5em;
+  height: 1.5em;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 3px solid #080d1a;
+  opacity: 0;
+  transform: translateX(1.2em) scale(0.4);
+  transition:
+    opacity 0.6s cubic-bezier(0.3, 1.3, 0.4, 1) calc(0.45s + var(--i, 0) * 0.12s),
+    transform 0.6s cubic-bezier(0.3, 1.3, 0.4, 1) calc(0.45s + var(--i, 0) * 0.12s);
+}
+
+.story-block.inview .story-person img {
+  opacity: 1;
+  transform: translateX(0) scale(1);
+}
+
+.story-name {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 0.4em);
+  transform: translate(-50%, 0.4em);
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: #f3f3ed;
+  color: #171717;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.3s ease,
+    transform 0.3s cubic-bezier(0.3, 1.3, 0.4, 1);
+}
+
+.story-people:hover .story-person:hover .story-name {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.story-block.inview .story-subtitle,
+.story-block.inview .story-title {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* ---- Crew strip — faithful port of ttm.supply .communityBlock.
+   A hairline rule split by the avatar cluster; the two halves draw outward
+   from the centre (1.2s, their house ease) on reveal. ---- */
+.crew-block {
+  background: transparent;
+  padding: clamp(16px, 1.6vw, 32px) clamp(20px, 6vw, 96px) clamp(56px, 6vw, 110px);
+}
+
+.crew-inner {
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+.crew-row {
+  display: flex;
+  align-items: center;
+  gap: clamp(14px, 1.85vw, 36px);
+  color: inherit;
+  text-decoration: none;
+}
+
+.crew-rule {
+  flex: 1 1 0;
+  height: 1px;
+  background: rgba(243, 243, 237, 0.14);
+  transform: scaleX(0);
+  transition: transform 1.2s cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+.crew-rule:first-child {
+  transform-origin: 100% 50%;
+}
+
+.crew-rule:last-child {
+  transform-origin: 0 50%;
+}
+
+.crew-block.inview .crew-rule {
+  transform: scaleX(1);
+}
+
+.crew-cluster {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+.crew-people {
+  display: inline-flex;
+  align-items: center;
+}
+
+.crew-people img,
+.crew-badge {
+  width: clamp(40px, 3vw, 58px);
+  height: clamp(40px, 3vw, 58px);
+  border-radius: 50%;
+  object-fit: cover;
+  border: 3px solid #080d1a;
+}
+
+.crew-people img + img,
+.crew-badge {
+  margin-left: clamp(-16px, -1.2vw, -8px);
+}
+
+.crew-badge {
+  display: grid;
+  place-items: center;
+  background: #2563eb;
+  color: #fff;
+}
+
+.crew-badge-p {
+  width: 62%;
+  height: 62%;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.35));
+}
+
+.crew-label {
+  display: inline-block;
+  /* Small GitHub-style action button, in the house gold. */
+  padding: 0 16px;
+  line-height: 34px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #f7d97a 0%, #ecc457 100%);
+  border: 1px solid rgba(120, 84, 8, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 244, 214, 0.65),
+    0 4px 12px -6px rgba(236, 196, 87, 0.45);
+  color: #241a02;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-right: clamp(10px, 0.74vw, 14px);
+  transition:
+    transform 0.3s cubic-bezier(0.65, 0, 0.35, 1),
+    background 0.3s ease,
+    box-shadow 0.3s ease;
+}
+
+.crew-text {
+  color: #86867f;
+  font-size: clamp(14px, 1.1vw, 21px);
+}
+
+.crew-row:hover .crew-text {
+  color: #f3f3ed;
+}
+
+.crew-row:hover .crew-label {
+  background: linear-gradient(180deg, #ffe28a 0%, #f2cd60 100%);
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.75),
+    0 6px 16px -6px rgba(236, 196, 87, 0.6);
+}
+
+.crew-label:active {
+  transform: translateY(0) scale(0.97);
+}
+
+@media (max-width: 767px) {
+  .story-title {
+    max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .story-subtitle,
+  .story-title,
+  .story-person img {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .crew-rule {
+    transform: scaleX(1);
+    transition: none;
+  }
+}
+
+/* ---- Toolkit roll — faithful port of ttm.supply .toolkitBlock.
+   Pinned stage; the word list bends around the label (their toolkitBend
+   curve) and rolls through while pinned; mask fades the ends. ---- */
+.toolkit-block {
+  position: relative;
+  /* Transparent — the starfield continues behind the roll. */
+  background: transparent;
+  padding: clamp(40px, 5vw, 96px) 0 clamp(6px, 0.8vw, 14px);
+  overflow: hidden;
+}
+
+.toolkit-pin {
+  position: relative;
+}
+
+.toolkit-stage {
+  position: relative;
+  height: min(56vh, 110vw);
+  /* TTM's trick, pushed further: everything below the word line is masked
+     fade-out, so the next section is pulled well up into it. */
+  margin-bottom: calc(min(56vh, 110vw) * -0.38);
+  max-width: 1180px;
+  margin-left: auto;
+  margin-right: auto;
+  padding: 0 clamp(20px, 6vw, 96px);
+}
+
+.toolkit-label {
+  position: absolute;
+  left: clamp(20px, 6vw, 96px);
+  top: 45%;
+  transform: translateY(-50%);
+  font-size: clamp(15px, 1.2vw, 23px);
+  font-weight: 600;
+  color: #f3f3ed;
+  opacity: 0;
+  transition: opacity 0.5s ease 0.2s;
+  z-index: 2;
+}
+
+.toolkit-words {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
+  mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+
+.toolkit-words li {
+  position: absolute;
+  left: clamp(20px, 6vw, 96px);
+  top: 45%;
+  height: clamp(40px, 3.9vw, 76px);
+  margin-top: calc(clamp(40px, 3.9vw, 76px) / -2);
+  line-height: clamp(40px, 3.9vw, 76px);
+  font-family: var(--display, inherit);
+  font-size: clamp(30px, 3vw, 58px);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  will-change: transform;
+  transform-origin: 0 50%;
+  color: rgba(243, 243, 237, 0.13);
+}
+
+.toolkit-words li span {
+  display: inline-block;
+}
+
+.toolkit-block.inview .toolkit-words,
+.toolkit-block.inview .toolkit-label {
+  opacity: 1;
+}
+
+/* ---- Their .decos layer: 3D blob right of the words ---- */
+.toolkit-decos {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* Their toolkit position: left 85%, top 51%, 150px at a 1600px viewport;
+   smaller and further left on phones. */
+.toolkit-deco {
+  position: absolute;
+  left: 85%;
+  top: 51%;
+  width: calc(100vw / 1600 * 150);
+  z-index: 4;
+}
+
+.toolkit-deco-reveal {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.6) rotate(-10deg);
+  transition:
+    opacity 0.6s cubic-bezier(0.3, 1.4, 0.5, 1) 0.15s,
+    transform 0.6s cubic-bezier(0.3, 1.4, 0.5, 1) 0.15s;
+}
+
+.toolkit-block.inview .toolkit-deco-reveal {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1) rotate(0deg);
+}
+
+.toolkit-deco-float {
+  position: absolute;
+  left: 0;
+  bottom: -4%;
+  width: 100%;
+  animation: toolkit-float 7s ease-in-out infinite;
+  will-change: transform;
+}
+
+.toolkit-deco-float img {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+@keyframes toolkit-float {
+  0%,
+  100% {
+    transform: translate(0, 2.5%) rotate(0deg);
+  }
+  25% {
+    transform: translate(-5%, -0.5%) rotate(-3deg);
+  }
+  50% {
+    transform: translate(0, -2.5%) rotate(0deg);
+  }
+  75% {
+    transform: translate(5%, 0.5%) rotate(3deg);
+  }
+}
+
+@media (max-width: 767px) {
+  .toolkit-deco {
+    left: calc(100vw / 580 * 40 + 100vw / 390 * 27);
+    width: calc(100vw / 390 * 54);
+  }
+}
+
+@media (max-width: 767px) {
+  .toolkit-label {
+    position: static;
+    transform: none;
+    padding-top: 8vh;
+  }
+
+  .toolkit-words {
+    top: 12vh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toolkit-words,
+  .toolkit-label {
+    opacity: 1;
+    transition: none;
+  }
+
+  .toolkit-deco-reveal {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+    transition: none;
+  }
+
+  .toolkit-deco-float {
+    animation: none;
+  }
+}
+
 .home-hero-stack {
   position: relative;
 }
@@ -2391,6 +3027,23 @@ html.lenis, html.lenis body {
   pointer-events: none;
   transform-style: preserve-3d;
   will-change: transform;
+}
+
+/* The scroll-scrubbed hero video + its static fallback. The fallback sits
+   UNDER the video: a failed/absent video renders transparent, so the end
+   frame shows through with no JS involved. */
+.hero-scroll-video {
+  background: #030712;
+}
+
+.hero-scroll-fallback {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 0;
+  pointer-events: none;
 }
 
 .hero-atmosphere-vignette {

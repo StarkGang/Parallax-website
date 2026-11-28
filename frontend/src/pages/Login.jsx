@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowUpRight, Wrench } from 'lucide-react';
+import { Wrench } from 'lucide-react';
+import { gsap, useGSAP, prefersReducedMotion } from '../lib/motion.js';
 import { useAuth } from '../lib/auth.jsx';
-import { Button, Eyebrow, Field, InlineMessage } from '../components/ui.jsx';
+import { Button, Eyebrow, Field, GsapArrowIcon, InlineMessage } from '../components/ui.jsx';
 
 const PROTOCOL_FRAME = `${import.meta.env.BASE_URL}images/login_protocol_frame.png`;
 
@@ -74,6 +75,28 @@ export default function Login() {
     }
   };
 
+  /* Entrance: the copy and points cascade in from the left, the panel rises
+     from below, the OAuth action lands last — press/hover come from the
+     global button micro-interactions. */
+  useGSAP(
+    () => {
+      if (prefersReducedMotion()) return;
+      const tl = gsap.timeline({ defaults: { ease: 'power3.out' } });
+      tl.from('.login-hero-copy h1', { y: 44, autoAlpha: 0, duration: 0.9 })
+        .from('.login-lead', { y: 24, autoAlpha: 0, duration: 0.7 }, 0.15)
+        .from('.login-point', { x: -26, autoAlpha: 0, duration: 0.6, stagger: 0.1 }, 0.35)
+        .from(
+          '.login-panel',
+          { y: 52, autoAlpha: 0, duration: 0.95, ease: 'power4.out' },
+          0.25,
+        )
+        .from('.login-frame-title', { y: 16, autoAlpha: 0, duration: 0.5 }, 0.7)
+        .from('.login-frame-sub', { y: 12, autoAlpha: 0, duration: 0.45 }, 0.78)
+        .from('.login-oauth-action', { y: 16, autoAlpha: 0, duration: 0.5 }, 0.86);
+    },
+    { dependencies: [] },
+  );
+
   return (
     <section className="login-page">
       <div className="login-nebula" aria-hidden="true" />
@@ -142,7 +165,7 @@ export default function Login() {
                       >
                         <GoogleIcon size={18} />
                         <span>Sign in with Google</span>
-                        <ArrowUpRight size={15} strokeWidth={2} />
+                        <GsapArrowIcon size={15} />
                       </a>
                     </div>
                   </div>
@@ -150,7 +173,7 @@ export default function Login() {
                   <div className="login-frame-foot">
                     <span className="login-legal">Convention Code of Conduct applies</span>
                     <Link to="/contact" className="login-foot-help">
-                      Need help? <ArrowUpRight size={12} strokeWidth={2} />
+                      Need help? <GsapArrowIcon size={12} />
                     </Link>
                   </div>
                 </div>
