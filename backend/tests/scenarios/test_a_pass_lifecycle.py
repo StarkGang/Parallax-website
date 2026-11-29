@@ -508,7 +508,9 @@ async def test_pass_survives_a_refund_of_a_different_order(world):
 
     reg = await world.row("priya")
     assert reg.payment_status == "paid"
-    assert reg.refund_status == "completed"
+    # Only part of the money went back, so the registration sits in the
+    # dedicated partial state rather than "completed".
+    assert reg.refund_status == "partially_refunded"
     assert reg.refund_amount_paise == 1
     assert (await world.pass_row("priya")).status == "active"
     assert fee > 1 and order_id

@@ -555,8 +555,8 @@ export default function ParallaxIdCard({
   });
 
   const baseUrl = import.meta.env.BASE_URL || '/';
-  const isteLogo = `${baseUrl}images/Parallax Brochure Design Assets/Parallax Design Utilities/logos/Iste_logo.png`;
-  const nssceLogo = `${baseUrl}images/Parallax Brochure Design Assets/Parallax Design Utilities/logos/NSSCE-Palakkad-Logo.webp`;
+  const isteLogo = `${baseUrl}images/brand/iste-logo.png`;
+  const nssceLogo = `${baseUrl}images/brand/nssce-logo.webp`;
 
   const cardStyle = {
     '--dark': p.dark,

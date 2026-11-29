@@ -200,11 +200,41 @@ async def test_selections_issue_event_tickets_and_cancel_revokes(
     ]
     assert included, "included registration was not created"
 
-    # Cancelling the seat still releases it; the refund is the desk's decision.
+    # Cancelling the seat now goes through the desk: file a request, the
+    # organisers approve, and only then is the ticket revoked.
     removed = await client.delete(
         f"/api/v1/editions/{edition_id}/registrations/{included[0]['id']}"
     )
-    assert removed.status_code == 200, removed.text
+    assert removed.status_code == 409, removed.text
+    assert removed.json()["error"]["code"] == "CANCELLATION_REQUIRES_REQUEST"
+
+    filed = await client.post(
+        f"/api/v1/editions/{edition_id}/registrations/{included[0]['id']}/cancellation-request",
+        json={"reason": "Cannot attend this event"},
+    )
+    assert filed.status_code in (200, 201), filed.text
+    request_id = filed.json()["data"]["id"]
+
+    # Approve on a separate client so the participant session stays intact.
+    from httpx import ASGITransport
+    from app.main import create_app as _create_app
+
+    app = _create_app()
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://localhost:8000",
+        headers={"Origin": "http://localhost:5173"},
+    ) as admin:
+        login = await admin.post(
+            "/api/v1/auth/login",
+            json={"email": "owner@parallax.local", "role": "admin"},
+        )
+        assert login.status_code == 200, login.text
+        approved = await admin.post(
+            f"/api/v1/editions/{edition_id}/admin/registration/cancellation-requests/{request_id}/approve",
+            json={"note": "ok"},
+        )
+    assert approved.status_code == 200, approved.text
 
     after = (await client.get(f"/api/v1/editions/{edition_id}/tickets")).json()["data"]
     assert not any(t["title"] == event.title for t in after)

@@ -105,7 +105,8 @@ from `backend/`). Prices and event rules are **not** configuration: they live in
 | Auth | `MFA_ENFORCED`, `ALLOW_DIRECT_LOGIN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `DEV_AUTH_ENABLED`, `DEV_ADMIN_EMAIL`, `DEV_PARTICIPANT_EMAIL` | Google OAuth is optional; dev sign-in is development-only. |
 | Payments | `PAYMENTS_ENABLED`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Enabling payments requires all three Razorpay values, and test/live keys are validated per environment. |
 | Storage | `STORAGE_BACKEND` (`auto`/`supabase`/`s3`/`local`), `SUPABASE_URL`, `SUPABASE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`, `S3_*`, `SIGNED_URL_TTL_SECONDS` | `auto` prefers Supabase, then S3, then local disk. |
-| Email | `EMAIL_ENABLED`, `EMAIL_PROVIDER_API_KEY`, `EMAIL_FROM` | Email is optional; verification codes are stored hashed regardless. |
+| Email | `EMAIL_ENABLED`, `EMAIL_PROVIDER_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO`, `EMAIL_PROVIDER_BASE_URL`, `EMAIL_DRY_RUN` | Email is optional. Without a provider every owed message is still recorded in the outbox as `skipped`, so silence is never ambiguous. |
+| Telegram | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Optional ops channel: money, approvals, refunds, policy/edition changes, DB writes and unhandled errors are mirrored there. |
 | Limits | `MAX_REQUEST_BODY_BYTES`, `MAX_UPLOAD_BYTES_DOCUMENT`, `MAX_UPLOAD_BYTES_ICON_SVG`, `MAX_UPLOAD_BYTES_ICON_PNG` | 1 MiB bodies, 3 MiB documents, 64 KiB SVG icons, 256 KiB PNG icons by default. |
 | Ops | `BOOTSTRAP_OWNER_EMAIL`, `SENTRY_DSN`, `SEED_DEMO_DATA` | |
 

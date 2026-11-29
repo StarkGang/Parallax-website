@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from app.schemas.common import StrictCamelModel
 
@@ -55,6 +55,9 @@ class RegistrationDecision(StrictCamelModel):
     notes: str | None = Field(default=None, max_length=2000)
     initiate_refund: bool = True
     refund_events: bool = True
+    # Override the edition's stay-refund policy for this rejection: True
+    # refunds the hostel charge too, False keeps it back, None follows policy.
+    refund_stay: bool | None = None
     # Full or partial pass refund. Omitted/None refunds everything still
     # refundable; a smaller amount records a partial refund instead.
     refund_amount_paise: int | None = Field(default=None, gt=0)
@@ -76,6 +79,29 @@ class RefundAction(StrictCamelModel):
     amount_paise: int | None = Field(default=None, gt=0)
     note: str | None = Field(default=None, max_length=2000)
     gateway_refund_id: str | None = Field(default=None, max_length=120)
+    # Override the edition's stay-refund policy for this action: True returns
+    # the hostel charge too, False keeps it back, None follows the policy.
+    refund_stay: bool | None = None
+    # Why the money is going back. Required to initiate; the ledger is the
+    # audit trail, so a refund must carry a reason.
+    reason_code: str | None = Field(default=None, max_length=40)
+    # Client-generated key so a double-click cannot queue the same refund twice.
+    idempotency_key: str | None = Field(default=None, max_length=128)
+    # Cancel the registration (pass/QR/seats/bed revoked) and refund only the
+    # entered amount; the unrefunded remainder is retained.
+    cancel_registration: bool = False
+    # Item-based refund: ``event:{registrationId}`` or ``stay``. Null = amount refund.
+    item_id: str | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def _require_reason_for_initiate(self) -> "RefundAction":
+        if self.action == "initiate" and not (
+            self.reason_code and self.note and self.note.strip()
+        ):
+            raise ValueError(
+                "A reason code and note are required to initiate a refund."
+            )
+        return self
 
 
 class PaymentVerification(StrictCamelModel):
@@ -112,6 +138,7 @@ class RegistrationSettingsUpdate(StrictCamelModel):
     accepted_formats: list[str] | None = None
     max_upload_bytes: int | None = Field(default=None, ge=1024, le=20_971_520)
     allow_resubmission: bool | None = None
+    allow_participant_cancellation: bool | None = None
     allow_drive_links: bool | None = None
     broadcast_url: str | None = Field(default=None, max_length=500)
     helpdesk_phone: str | None = Field(default=None, max_length=40)
@@ -120,6 +147,13 @@ class RegistrationSettingsUpdate(StrictCamelModel):
     approval_message: str | None = Field(default=None, max_length=2000)
     rejection_message: str | None = Field(default=None, max_length=2000)
     notification_templates: dict | None = None
+    # Hostel stay / accommodation controls.
+    stay_enabled: bool | None = None
+    stay_limit: int | None = Field(default=None, ge=0, le=100_000)
+    stay_fee_paise: int | None = Field(default=None, ge=0, le=10_000_000)
+    stay_refundable: bool | None = None
+    platform_fee_on_stay: bool | None = None
+    stay_hold_minutes: int | None = Field(default=None, ge=0, le=1440)
 
     @field_validator("broadcast_url", mode="before")
     @classmethod
@@ -188,11 +222,25 @@ class AdminRegistrationDetailsUpdate(StrictCamelModel):
     needs_accommodation: bool = False
 
 
+class CancellationApproval(StrictCamelModel):
+    """Approve a participant's cancellation request. The note is optional."""
+
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class CancellationRejection(StrictCamelModel):
+    """Reject a request. The participant is told why, so a note is required."""
+
+    note: str = Field(min_length=5, max_length=2000)
+
+
 __all__ = [
     "DocumentRequirement",
     "RegistrationProfile",
     "AdminRegistrationDetailsUpdate",
     "CategoryChangeRequest",
+    "CancellationApproval",
+    "CancellationRejection",
     "RegistrationDecision",
     "RequestDocuments",
     "RegistrationNote",

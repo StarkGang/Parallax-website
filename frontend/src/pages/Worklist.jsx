@@ -17,6 +17,7 @@ import {
 import { portalApi, publicApi } from '../lib/api.js';
 import { resolveImageUrl } from '../lib/imageUrl.js';
 import { EventGeneratedPoster } from '../components/EventGeneratedPoster.jsx';
+import { HoldToConfirm } from '../components/HoldToConfirm.jsx';
 import {
   EventsColumnsPicker,
   useEventGridColumns,
@@ -1320,12 +1321,13 @@ export function PortalWorklist() {
               <Button variant="ghost" onClick={() => setRemoveRow(null)}>
                 Keep event
               </Button>
-              <Button
-                onClick={doRemove}
-                disabled={busy === `remove-${removeRow.eventId}`}
+              <HoldToConfirm
+                variant="danger"
+                onConfirm={doRemove}
+                loading={busy === `remove-${removeRow.eventId}`}
               >
-                {busy === `remove-${removeRow.eventId}` ? 'Removing' : 'Remove event'}
-              </Button>
+                {busy === `remove-${removeRow.eventId}` ? 'Removing' : 'Hold to remove event'}
+              </HoldToConfirm>
             </div>
           </div>
         ) : null}

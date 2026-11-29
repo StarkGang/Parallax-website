@@ -30,6 +30,9 @@ from tests.scenarios.helpers import (
     act_cancel_seat,
     act_checkout,
     act_register_paid,
+    act_release_order,
+    act_request_cancellation,
+    act_approve_cancellation,
     act_user_cancel_seat_raw,
     act_user_cancel_seat_unwrapped,
     make_event,
@@ -132,7 +135,7 @@ def _live_ticket(world_tickets, registration_id) -> bool:
 
 
 async def test_priya_cancels_a_paid_seat_and_gets_a_refund(world):
-    """Cancel a paid seat -> ticket revoked, refund queued, seat released."""
+    """Request + desk approval -> ticket revoked, refund queued, seat released."""
     await world.add_actor("priya")
     await world.add_owner()
     await _paid(world)
@@ -140,55 +143,69 @@ async def test_priya_cancels_a_paid_seat_and_gets_a_refund(world):
     reg = await _seat(world, "priya", event["id"])
     reg_id = str(reg.id)
 
+    filed = await step(
+        world,
+        "priya: ask to cancel her seat",
+        lambda: act_request_cancellation(world, "priya", reg_id, reason="changed plans"),
+    )
     await step(
         world,
-        "priya: cancel her seat",
-        lambda: act_cancel_seat(world, "priya", reg_id, reason="changed plans"),
+        "owner: approve the request",
+        lambda: act_approve_cancellation(world, "owner", filed["data"]["id"]),
     )
 
     reg = [r for r in await world.event_regs("priya") if str(r.event_id) == event["id"]][-1]
     assert reg.status == "cancelled"
-    assert reg.cancelled_by == "user"
+    # The desk performs the cancellation on the participant's behalf.
+    assert reg.cancelled_by == "admin"
     assert not _live_ticket(await world.tickets("priya"), uuid.UUID(reg_id))
+    assert any(r.status == "pending" for r in await _refunds(world, "priya"))
 
 
 async def test_rohan_cancels_an_unpaid_hold(world):
-    """Cancelling a reserved (unpaid) seat queues no money."""
+    """Releasing a reserved (unpaid) seat queues no money."""
     await world.add_actor("rohan")
     await world.add_owner()
     await _paid(world)
     event = await _addon_event(world, "cancel-hold")
     basket = await act_basket(world, "rohan", [event["id"]])
-    await act_checkout(world, "rohan", basket["data"]["quoteId"])
+    checkout = await act_checkout(world, "rohan", basket["data"]["quoteId"])
+    order_id = checkout["data"]["order"]["orderId"]
     reg = [r for r in await world.event_regs("rohan") if str(r.event_id) == event["id"]][-1]
     assert reg.status == "reserved"
 
     await step(
         world,
-        "rohan: cancel the unpaid hold",
-        lambda: act_cancel_seat(world, "rohan", str(reg.id)),
+        "rohan: release the unpaid hold",
+        lambda: act_release_order(world, "rohan", order_id),
     )
     assert await _refunds(world, "rohan") == []
 
 
 async def test_cancel_twice_is_idempotent(world):
-    """A second cancel is idempotent: still one seat, still one refund."""
+    """A second request is refused: still one seat, still no double refund."""
     await world.add_actor("priya")
     await world.add_owner()
     await _paid(world)
     event = await _addon_event(world, "cancel-twice")
     reg = await _seat(world, "priya", event["id"])
     reg_id = str(reg.id)
-    await step(world, "priya: cancel", lambda: act_cancel_seat(world, "priya", reg_id))
-    before = len(await _refunds(world, "priya"))
-
     await step(
         world,
-        "priya: cancel again",
-        lambda: act_user_cancel_seat_unwrapped(world, "priya", reg_id),
+        "priya: request cancellation",
+        lambda: act_request_cancellation(world, "priya", reg_id),
+    )
+    before = len(await _refunds(world, "priya"))
+
+    await step_refused(
+        world,
+        "priya: request cancellation again",
+        lambda: act_request_cancellation(world, "priya", reg_id),
+        status=(409,),
     )
     rows = [r for r in await world.event_regs("priya") if str(r.event_id) == event["id"]]
     assert len(rows) == 1
+    assert rows[0].status != "cancelled"
     assert len(await _refunds(world, "priya")) == before
 
 
@@ -219,7 +236,7 @@ async def test_admin_force_cancels_a_seat_end_to_end(world):
 
 
 async def test_user_cannot_act_on_an_admin_cancelled_seat(world):
-    """After the desk cancels, the attendee's own cancel is refused."""
+    """After the desk cancels, the attendee cannot open a request on the seat."""
     await world.add_actor("priya")
     await world.add_owner()
     await _paid(world)
@@ -233,10 +250,11 @@ async def test_user_cannot_act_on_an_admin_cancelled_seat(world):
     )
     before = len(await _refunds(world, "priya"))
 
-    await step(
+    await step_refused(
         world,
-        "priya: cancel the seat the desk already cancelled",
-        lambda: act_user_cancel_seat_unwrapped(world, "priya", reg_id),
+        "priya: request cancellation of the seat the desk already cancelled",
+        lambda: act_request_cancellation(world, "priya", reg_id),
+        status=(409,),
     )
     assert len(await _refunds(world, "priya")) == before
 

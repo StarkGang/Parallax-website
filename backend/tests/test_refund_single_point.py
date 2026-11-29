@@ -177,13 +177,37 @@ async def test_attendee_cancellation_queues_without_calling_the_gateway(
         f"{BASE}/{edition_id}/registrations/{seat_id}",
         params={"reason": "Cannot attend"},
     )
-    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.status_code == 409, cancelled.text
+    assert cancelled.json()["error"]["code"] == "CANCELLATION_REQUIRES_REQUEST"
     assert gateway.calls == [], "a cancellation must never reach the gateway"
 
+    # The outdated client is told to file a request; it does, and only the
+    # desk's approval moves any money.
+    filed = await client.post(
+        f"{BASE}/{edition_id}/registrations/{seat_id}/cancellation-request",
+        json={"reason": "Cannot attend"},
+    )
+    assert filed.status_code in (200, 201), filed.text
+
+    from app.models.cancellation import CancellationRequest
+
     db_session.expire_all()
-    assert (await db_session.get(Registration, seat_id)).status == "cancelled"
+    req = (
+        await db_session.execute(
+            select(CancellationRequest).where(
+                CancellationRequest.registration_id == seat_id
+            )
+        )
+    ).scalars().first()
+    assert req is not None and req.status == "pending"
+    assert (await db_session.get(Registration, seat_id)).status != "cancelled"
 
     await login_admin(client)
+    approved = await client.post(
+        f"{BASE}/{edition_id}/admin/registration/cancellation-requests/{req.id}/approve",
+        json={"note": "ok"},
+    )
+    assert approved.status_code == 200, approved.text
     rows = await _refund_rows(client, edition_id, order_id)
     assert [r["status"] for r in rows] == ["pending"]
 

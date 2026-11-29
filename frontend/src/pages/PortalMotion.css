@@ -20,8 +20,8 @@
   top: 0;
   left: 0;
   border-radius: 8px;
-  background: rgba(56, 189, 248, 0.1);
-  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   opacity: 0;
   pointer-events: none;
   will-change: transform, width, height;
@@ -241,4 +241,60 @@ header.nav {
   .reg-upload-card.is-dragover {
     transform: none;
   }
+}
+
+/* ---------------------------------------------------------------------------
+   No coloured halos in the portal.
+   Gold survives as a 1px edge and as ink; it never radiates. Everything here
+   is scoped to the console so the public pages keep their own art direction.
+--------------------------------------------------------------------------- */
+
+/* Flat neutral backdrop: the warm radial halo painted on the public body is
+   not part of the console surface. */
+body.px-portal {
+  background-image: linear-gradient(
+    122deg,
+    #070a11 0%,
+    #080d18 46%,
+    #0a1120 74%,
+    #0b0f1b 100%
+  ) !important;
+}
+
+/* Payment progress token: a flat gold tint instead of a radial bloom. */
+.portal-main .pay-icon-spinner,
+.portal-main .pay-icon-active {
+  background: rgba(212, 175, 55, 0.07);
+}
+
+/* Active step: gold edge and ink, no neon ring. */
+.portal-main .pay-step-row.is-active .pay-step-badge,
+.portal-main .pay-step-item.is-active .pay-step-dot {
+  box-shadow: none;
+}
+
+/* Faceted divider keeps its shape, loses the halo. */
+.portal-main .pay-diamond-svg {
+  filter: none;
+}
+
+/* Checkout button: keep the border lift, drop the amber bloom. */
+.portal-main .razorpay-checkout-btn:hover:not(:disabled),
+.portal-main .razorpay-checkout-btn:focus-visible {
+  box-shadow: 0 10px 24px -16px rgba(0, 0, 0, 0.85) !important;
+}
+
+/* Pass-tier plaque: selected is a machined edge, not a glow. */
+.portal-main .pass-tier-price b {
+  text-shadow: none;
+}
+
+.portal-main .pass-tier-doc::before {
+  box-shadow: none;
+}
+
+.portal-main .pass-tier-card:hover .pass-tier-dock {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 4px 10px rgba(0, 0, 0, 0.45);
 }

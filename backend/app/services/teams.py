@@ -673,6 +673,35 @@ async def join_team(
     )
     _require_member_seat(seat, event=event, team=team)
     await _refresh_formation(db, team, event)
+    # Send the joiner their team details (leader, event, invite code) so the
+    # information is not only visible while they happen to be on the page.
+    try:
+        from app.services import notifications as notification_service
+
+        leader_id = next(
+            (
+                m.user_id
+                for m in (
+                    (await db.execute(select(TeamMember).where(TeamMember.team_id == team.id)))
+                    .scalars()
+                    .all()
+                )
+                if m.is_leader
+            ),
+            None,
+        )
+        leader = await db.get(User, leader_id) if leader_id else None
+        await notification_service.team_membership(
+            db,
+            user_id=user_id,
+            team_name=team.name,
+            event_title=event.title,
+            leader_name=leader.full_name if leader else None,
+            invite_code=team.invite_code,
+            edition_id=team.edition_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - mail must not fail the join
+        logger.warning("team_join_email_failed team=%s error=%s", team.id, str(exc)[:200])
     _touch_caches()
     return team, False
 

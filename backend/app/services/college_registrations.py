@@ -20,7 +20,7 @@ from typing import Any, Iterable
 
 from fastapi import Request
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.cache import cache_delete_pattern
@@ -88,29 +88,37 @@ DEFAULT_TEMPLATES = {
     "approved": "Your {category} registration {registrationId} has been approved. Download your confirmation from the participant portal.",
     "rejected": "Your registration {registrationId} was rejected: {reason}",
     "documents_correction": "Documents for registration {registrationId} need correction: {reason} You have until {deadline} to fix this. After that, event seats and team placement are released and refunds for paid events are started.",
-    "refund_initiated": "A refund of ₹{amount} has been requested for registration {registrationId} and is queued for finance approval. No money has left yet; the status is tracked separately.",
-    "refund_completed": "The refund of ₹{amount} for registration {registrationId} has been confirmed as completed.",
-    "refund_failed": "The refund for registration {registrationId} failed. The finance desk will review it.",
+    "refund_initiated": "A refund of ₹{amount} has been requested for registration {registrationId} and is queued for finance approval. No money has left yet. If this is a partial refund, your pass and seats stay active. The bank timeline is 5–7 working days.",
+    "refund_completed": "The refund of ₹{amount} for registration {registrationId} has been confirmed as completed. The bank timeline is 5–7 working days.",
+    "refund_failed": "The refund of ₹{amount} for registration {registrationId} failed: {reason}. No money has left; the finance desk can retry.",
     "event_cancelled": "{event} was cancelled: {reason}. Your seat has been released and a refund of any amount paid for it is queued for finance approval.",
     "event_cancelled_refund": "The amount you paid for the cancelled event was refunded to registration {registrationId}.",
     "event_updated": "{event} was updated. The organisers changed {change}. Check the event page for the new details.",
     "category_change_approved": "Your category change to {category} for registration {registrationId} is approved. Pay the difference by {deadline}. After that, event seats and team placement are released and refunds for paid events are started.",
     "compliance_enforced": "The 24-hour window for registration {registrationId} closed. Event seats and team placement were released and paid event seats were refunded. Fix the request from the participant portal and select your events and team again.",
     "partial_refund": "A partial refund of ₹{amount} was recorded against registration {registrationId}. Your pass remains valid.",
+    "cancelled_partial_refund": "Registration {registrationId} was cancelled. ₹{amount} is being refunded and ₹{retained} is retained. The refund reaches your bank in 5–7 working days.",
 }
 
 EMAIL_TEMPLATES = {
     "payment_success": "registration_payment_success",
     "submitted": "registration_submitted",
+    "resubmitted": "registration_resubmitted",
     "approved": "registration_approved",
     "rejected": "registration_rejected",
     "documents_correction": "registration_documents_correction",
     "refund_initiated": "registration_refund_initiated",
     "refund_completed": "registration_refund_completed",
     "refund_failed": "registration_refund_failed",
+    "partial_refund": "registration_partial_refund",
+    "category_change_approved": "registration_category_change_approved",
     "compliance_enforced": "registration_compliance_enforced",
     "event_updated": "registration_event_updated",
 }
+
+# Kinds whose email carries the entry QR. A refund or a rejection must never
+# attach a QR: it would hand out a credential that no longer opens anything.
+QR_KINDS = {"payment_success", "approved"}
 
 MAX_DOCUMENT_BYTES = 20_971_520  # 20 MB absolute system ceiling
 ATTENDEE_DOCUMENT_BYTES = 512_000  # 500 KB limit for ID card verification uploads
@@ -210,6 +218,9 @@ def settings_payload(row: RegistrationSettings) -> dict:
         "acceptedFormats": row.accepted_formats or [],
         "maxUploadBytes": row.max_upload_bytes,
         "allowResubmission": row.allow_resubmission,
+        "allowParticipantCancellation": bool(
+            getattr(row, "allow_participant_cancellation", True)
+        ),
         "allowDriveLinks": bool(getattr(row, "allow_drive_links", False)),
         "broadcastUrl": getattr(row, "broadcast_url", None) or None,
         "helpdeskPhone": getattr(row, "helpdesk_phone", "+91 94460 00000") or "+91 94460 00000",
@@ -218,6 +229,12 @@ def settings_payload(row: RegistrationSettings) -> dict:
         "approvalMessage": row.approval_message,
         "rejectionMessage": row.rejection_message,
         "notificationTemplates": row.notification_templates or {},
+        "stayEnabled": bool(getattr(row, "stay_enabled", False)),
+        "stayLimit": int(getattr(row, "stay_limit", 0) or 0),
+        "stayFeePaise": int(getattr(row, "stay_fee_paise", 0) or 0),
+        "stayRefundable": bool(getattr(row, "stay_refundable", True)),
+        "platformFeeOnStay": bool(getattr(row, "platform_fee_on_stay", False)),
+        "stayHoldMinutes": int(getattr(row, "stay_hold_minutes", 30) or 0),
         "updatedAt": aware(row.updated_at).isoformat() if row.updated_at else None,
     }
 
@@ -241,12 +258,18 @@ def window_state(
     return True, None
 
 
-async def public_config(db: AsyncSession, edition_id: uuid.UUID) -> dict:
+async def public_config(
+    db: AsyncSession,
+    edition_id: uuid.UUID,
+    *,
+    exclude_user_id: uuid.UUID | None = None,
+) -> dict:
     settings = await settings_for(db, edition_id, create=True)
     rows = await categories_for(db, edition_id)
     return {
         "registration": registration_config_payload(settings),
         "categories": [category_payload(row) for row in rows],
+        "stay": await stay_block(db, edition_id, settings, exclude_user_id=exclude_user_id),
         "rejectionReasons": [
             {"code": code, "label": label} for code, label in REJECTION_REASONS.items()
         ],
@@ -262,6 +285,7 @@ def registration_config_payload(settings: RegistrationSettings | None) -> dict:
             "acceptedFormats": ["pdf", "jpg", "jpeg", "png"],
             "maxUploadBytes": 5_242_880,
             "allowResubmission": True,
+            "allowParticipantCancellation": True,
             "allowDriveLinks": False,
             "broadcastUrl": None,
             "helpdeskPhone": "+91 94460 00000",
@@ -270,8 +294,142 @@ def registration_config_payload(settings: RegistrationSettings | None) -> dict:
             "approvalMessage": "",
             "rejectionMessage": "",
             "notificationTemplates": {},
+            "stayEnabled": False,
+            "stayLimit": 0,
+            "stayFeePaise": 0,
+            "stayRefundable": True,
+            "platformFeeOnStay": False,
+            "stayHoldMinutes": 30,
         }
     return settings_payload(settings)
+
+
+# --------------------------------------------------------------------------- #
+# Hostel stay / accommodation
+# --------------------------------------------------------------------------- #
+
+
+def _stay_settings(settings: RegistrationSettings | None) -> tuple[bool, int, int, bool]:
+    """Return ``(enabled, limit, fee_paise, refundable)`` from settings."""
+    if settings is None:
+        return False, 0, 0, True
+    return (
+        bool(getattr(settings, "stay_enabled", False)),
+        int(getattr(settings, "stay_limit", 0) or 0),
+        int(getattr(settings, "stay_fee_paise", 0) or 0),
+        bool(getattr(settings, "stay_refundable", True)),
+    )
+
+
+async def stay_block(
+    db: AsyncSession,
+    edition_id: uuid.UUID,
+    settings: RegistrationSettings | None,
+    *,
+    exclude_user_id: uuid.UUID | None = None,
+) -> dict:
+    """Availability snapshot for the stay option.
+
+    ``used`` counts registrations that still hold a bed: paid/completed ones,
+    plus unpaid holds that have not expired. An unpaid hold lasts
+    ``stay_hold_minutes`` (0 = until resolved) so a never-paying attendee cannot
+    block a bed forever. ``exclude_user_id`` leaves the caller's own registration
+    out of the count so editing an existing stay is never blocked by the
+    attendee's own reservation.
+    """
+    enabled, limit, fee_paise, refundable = _stay_settings(settings)
+    hold_minutes = int(getattr(settings, "stay_hold_minutes", 30) or 0)
+    paid_holds = CollegeRegistration.payment_status.in_(("paid", "completed"))
+    if hold_minutes > 0:
+        cutoff = datetime.now(UTC) - timedelta(minutes=hold_minutes)
+        pending_holds = and_(
+            CollegeRegistration.payment_status == "pending",
+            CollegeRegistration.created_at >= cutoff,
+        )
+    else:
+        pending_holds = CollegeRegistration.payment_status == "pending"
+    scope = [
+        CollegeRegistration.edition_id == edition_id,
+        CollegeRegistration.needs_accommodation.is_(True),
+        CollegeRegistration.verification_status != "rejected",
+        CollegeRegistration.payment_status != "refunded",
+        or_(paid_holds, pending_holds),
+    ]
+    if exclude_user_id is not None:
+        scope.append(CollegeRegistration.user_id != exclude_user_id)
+    used = int(
+        (
+            await db.execute(
+                select(func.count(CollegeRegistration.id)).where(*scope)
+            )
+        ).scalar()
+        or 0
+    )
+    if not enabled:
+        # No stay product: the flag stays a plain logistics note (old
+        # behaviour) and never blocks or charges.
+        available = True
+    elif limit <= 0:
+        available = True
+    else:
+        available = used < limit
+    return {
+        "enabled": enabled,
+        "limit": limit,
+        "feePaise": fee_paise,
+        "refundable": refundable,
+        "used": used,
+        "available": available,
+    }
+
+
+def _stay_unavailable_message(block: dict) -> str:
+    if not block.get("enabled"):
+        return "Hostel stay is not available for this convention."
+    limit = int(block.get("limit") or 0)
+    if limit > 0:
+        return (
+            f"Hostel stay is not available: all {limit} beds have been taken. "
+            "Untick the stay option to continue without accommodation."
+        )
+    return "Hostel stay is not available right now. Untick the stay option to continue."
+
+
+async def ensure_stay_available(
+    db: AsyncSession,
+    edition_id: uuid.UUID,
+    settings: RegistrationSettings | None,
+    *,
+    exclude_user_id: uuid.UUID | None,
+    needs_accommodation: bool,
+) -> dict:
+    """Raise ``STAY_UNAVAILABLE`` when a requested bed cannot be honoured."""
+    block = await stay_block(db, edition_id, settings, exclude_user_id=exclude_user_id)
+    if needs_accommodation and not block["available"]:
+        # Ops signal: a sold-out stay is an accommodation decision (add beds or
+        # close the option), not a bug, so it belongs in the alerts channel.
+        try:
+            from app.services.telegram import notify_ops
+
+            notify_ops(
+                "Hostel stay sold out",
+                {
+                    "Beds": block.get("used"),
+                    "Limit": block.get("limit"),
+                    "Edition": str(edition_id),
+                },
+                severity="warning",
+                dedupe_key=f"stay-sold-out:{edition_id}",
+                footer="Registration config → Hostel stay",
+            )
+        except Exception:  # noqa: BLE001 - alerting must never block a booking
+            pass
+        raise Conflict(
+            _stay_unavailable_message(block),
+            code="STAY_UNAVAILABLE",
+            details={"stay": block},
+        )
+    return block
 
 
 # --------------------------------------------------------------------------- #
@@ -394,6 +552,7 @@ def _render(
     safe_values = {
         **values,
         "amount": f"{(values.get('amountPaise') or 0) / 100:,.0f}",
+        "retained": f"{(values.get('retainedPaise') or 0) / 100:,.0f}",
         "reason": values.get("reason") or "see the participant portal",
         "registrationId": values.get("registrationId") or "",
         "category": values.get("category") or "registration",
@@ -426,20 +585,27 @@ async def notify(
     )
     db.add(row)
     if email:
+        from app.services import notifications as notification_service
+
         user = await db.get(User, registration.user_id)
         recipient = registration.email or (user.email if user else None)
-        if recipient:
-            await email_outbox.enqueue(
-                db,
-                recipient=recipient,
-                template=EMAIL_TEMPLATES.get(kind, "registration_update"),
-                payload={
-                    "message": body,
-                    "title": title,
-                    "registrationId": registration.registration_number,
-                    "kind": kind,
-                },
-            )
+        # One payload for the whole mail: bill, QR token, links, plus whatever
+        # the caller passed in (reason, deadline, amounts, documents). The
+        # renderer drops empty values, so no row prints as a blank line.
+        payload = await notification_service.pass_payload(
+            db,
+            registration,
+            {**(values or {}), "message": body},
+            include_qr=kind in QR_KINDS,
+        )
+        payload["title"] = title
+        payload["kind"] = kind
+        await notification_service.queue(
+            db,
+            recipient=recipient,
+            template=EMAIL_TEMPLATES.get(kind, "registration_update"),
+            payload=payload,
+        )
     return row
 
 
@@ -500,9 +666,14 @@ async def registration_by_id(
 
 
 def overall_state(row: CollegeRegistration) -> str:
+    if is_cancelled_with_refund(row):
+        # The pass is cancelled; never report this as an active partial refund.
+        return "cancelled_partial_refund"
+    if row.refund_status == "partially_refunded":
+        return "partially_refunded"
     if row.refund_status == "completed":
-        # A partial refund leaves the pass alive (money back, entitlement kept).
-        # Reporting it as "refunded" hid that the attendee still holds a pass.
+        # ``completed`` means the whole pool is back. Older rows may still use
+        # completed+paid for a partial; keep reporting that as partial.
         return "refunded" if row.payment_status == "refunded" else "partially_refunded"
     if row.refund_status == "processing":
         return "refund_processing"
@@ -616,8 +787,24 @@ def _missing_documents(
     ]
 
 
+def is_cancelled_with_refund(row: CollegeRegistration) -> bool:
+    """A cancellation that also queued a partial refund.
+
+    The pass is already cancelled, so this must never be treated as an active
+    entitlement (approvable, resubmittable, upgradeable or re-payable).
+    """
+    return (
+        row.verification_status == "rejected"
+        and row.rejection_code == "cancelled_partial_refund"
+    )
+
+
 def _can_replace(row: CollegeRegistration, *, allow_resubmission: bool) -> bool:
-    if row.payment_status == "refunded" or row.refund_status == "completed":
+    if (
+        row.payment_status == "refunded"
+        or row.refund_status in {"completed", "partially_refunded"}
+        or is_cancelled_with_refund(row)
+    ):
         return False
     return row.verification_status not in {"approved", "rejected"}
 
@@ -626,10 +813,11 @@ def _can_submit_documents(row: CollegeRegistration, *, allow_resubmission: bool)
     # A refunded registration is closed: uploaded files were stored forever on a
     # booking nobody will review. "initiated" alone is not enough - a rejection
     # that only *parked* the money for finance still lets the attendee resubmit.
-    if row.payment_status == "refunded" or row.refund_status in {
-        "processing",
-        "completed",
-    }:
+    if (
+        row.payment_status == "refunded"
+        or row.refund_status in {"processing", "completed", "partially_refunded"}
+        or is_cancelled_with_refund(row)
+    ):
         return False
     if row.payment_status != "paid":
         return True
@@ -712,8 +900,9 @@ async def serialize_registration(
         "foodPreference": decode_food(row.food_preference),
         "needsAccommodation": row.needs_accommodation,
         "feePaise": row.fee_paise,
+        "stayFeePaise": int(row.stay_fee_paise or 0),
         "additionalPaidPaise": row.additional_paid_paise,
-        "totalPaidPaise": row.fee_paise + row.additional_paid_paise,
+        "totalPaidPaise": row.fee_paise + row.additional_paid_paise + int(row.stay_fee_paise or 0),
         "paymentStatus": row.payment_status,
         "verificationStatus": row.verification_status,
         "refundStatus": row.refund_status,
@@ -784,7 +973,9 @@ async def serialize_registration(
             if change and change.status != "cancelled"
             else None
         ),
-        "canEdit": row.payment_status != "paid" and row.refund_status != "completed",
+        "canEdit": row.payment_status != "paid"
+        and row.refund_status not in {"completed", "partially_refunded"}
+        and not is_cancelled_with_refund(row),
         "canUpload": _can_submit_documents(row, allow_resubmission=allow_resubmission),
         "canReplace": _can_replace(row, allow_resubmission=allow_resubmission),
         "canResubmit": bool(
@@ -894,6 +1085,21 @@ async def create_or_update_profile(
     if row is None and not open_now:
         raise Conflict(reason or "Registration is closed.", code="REGISTRATION_CLOSED")
 
+    # A bed is a limited resource: refuse the request when the edition is out of
+    # stays (or does not offer them) instead of silently taking the money.
+    wants_stay = bool(payload.get("needs_accommodation"))
+    stay_fee_paise = 0
+    if wants_stay:
+        stay = await ensure_stay_available(
+            db,
+            edition.id,
+            db_settings,
+            exclude_user_id=user.id,
+            needs_accommodation=True,
+        )
+        # Only a live, enabled stay product adds to the bill.
+        stay_fee_paise = int(stay.get("feePaise") or 0) if stay.get("enabled") else 0
+
     allowed_after_payment = {
         "phone",
         "course",
@@ -928,6 +1134,7 @@ async def create_or_update_profile(
             food_preference=encode_food(payload.get("food_preference")),
             needs_accommodation=bool(payload.get("needs_accommodation")),
             fee_paise=category.fee_paise,
+            stay_fee_paise=stay_fee_paise,
             payment_status="pending",
             verification_status="payment_pending",
             refund_status="not_initiated",
@@ -1015,6 +1222,8 @@ async def create_or_update_profile(
         row.category_code = category.code
         row.category_name = category.name
         row.fee_paise = category.fee_paise
+        # The bed charge tracks the live stay answer and the edition's price.
+        row.stay_fee_paise = stay_fee_paise
     else:
         # Paying (or being refunded) locks the bill. Rewriting the category on a
         # refunded row used to change the fee, the receipt and the refund cap
@@ -1392,11 +1601,16 @@ async def submit_for_payment(
     # Closed registrations cannot take fresh money. Without these guards the
     # endpoint happily created a new order for a refunded/rejected registration
     # and the capture then had nowhere to go.
-    if row.payment_status == "refunded" or row.refund_status in {
-        "initiated",
-        "processing",
-        "completed",
-    }:
+    if (
+        row.payment_status == "refunded"
+        or row.refund_status in {
+            "initiated",
+            "processing",
+            "completed",
+            "partially_refunded",
+        }
+        or is_cancelled_with_refund(row)
+    ):
         raise Conflict(
             "This registration has been refunded or is under refund.",
             code="ALREADY_REFUNDED",
@@ -1458,9 +1672,24 @@ async def submit_for_payment(
         )
 
     # The fee is always read from the database category row. A request body is
-    # never used to decide the amount.
-    amount = int(category.fee_paise)
-    row.fee_paise = amount
+    # never used to decide the amount. A requested hostel stay adds its own
+    # charge, but only while a bed is actually available - the last bed cannot
+    # be sold twice, so availability is re-checked here, not just on the form.
+    stay_fee_paise = 0
+    if row.needs_accommodation:
+        block = await ensure_stay_available(
+            db,
+            edition.id,
+            db_settings,
+            exclude_user_id=user.id,
+            needs_accommodation=True,
+        )
+        stay_fee_paise = (
+            int(block.get("feePaise") or 0) if block.get("enabled") else 0
+        )
+    row.stay_fee_paise = stay_fee_paise
+    amount = int(category.fee_paise) + stay_fee_paise
+    row.fee_paise = int(category.fee_paise)
     row.category_name = category.name
     row.category_code = category.code
 
@@ -1471,7 +1700,13 @@ async def submit_for_payment(
         policy = await current_policy(db, edition.id)
     except NotFound:
         policy = None
-    platform_fee, total_amount = calculate_platform_fee(amount, policy)
+    # The platform fee is charged on the pass + add-ons. By default the hostel
+    # stay is a pass-through and excluded from the fee base; an edition can opt
+    # in to charging the fee on the stay too.
+    fee_on_stay = bool(getattr(db_settings, "platform_fee_on_stay", False))
+    fee_base = amount if fee_on_stay else max(0, amount - stay_fee_paise)
+    platform_fee, _ = calculate_platform_fee(fee_base, policy)
+    total_amount = amount + platform_fee
 
     existing_order = await db.get(PaymentOrder, row.order_id) if row.order_id else None
     if (
@@ -1596,7 +1831,16 @@ async def finalize_paid(
         return row
     # A refunded (or refund-in-progress) registration must never be revived by
     # a late/replayed payment callback.
-    if row.refund_status in {"initiated", "processing", "completed"} or row.payment_status == "refunded":
+    if (
+        row.refund_status in {
+            "initiated",
+            "processing",
+            "completed",
+            "partially_refunded",
+        }
+        or row.payment_status == "refunded"
+        or is_cancelled_with_refund(row)
+    ):
         await _record_late_refund(db, row, order, "registration already refunded")
         return row
     if row.verification_status != "payment_pending" and row.payment_status == "paid":
@@ -1608,7 +1852,8 @@ async def finalize_paid(
         )
         return row
     order_base = int(order.amount_paise) - int(getattr(order, "platform_fee_paise", 0) or 0)
-    if order_base != row.fee_paise:
+    expected_base = int(row.fee_paise) + int(row.stay_fee_paise or 0)
+    if order_base != expected_base:
         # Raising here rolled back the paid order, the transaction row and the
         # webhook, so a captured payment for a replaced/edited order could never
         # be recorded and Razorpay retried forever. The money is real: park it.
@@ -1831,7 +2076,12 @@ async def resubmit(
             "Contact the registration desk if documents need to be corrected.",
             code="REJECTION_FINAL",
         )
-    if row.refund_status in {"initiated", "processing", "completed"}:
+    if is_cancelled_with_refund(row) or row.refund_status in {
+        "initiated",
+        "processing",
+        "completed",
+        "partially_refunded",
+    }:
         if not await _cancel_parked_refunds(db, row):
             raise Conflict(
                 "A refund is already in progress or completed for this registration.",
@@ -1878,8 +2128,8 @@ async def resubmit(
     await notify(
         db,
         row,
-        "submitted",
-        title="Re-verification requested",
+        "resubmitted",
+        title="Corrected documents received",
         values={"category": row.category_name},
     )
     await record(
@@ -1913,7 +2163,16 @@ async def request_category_change(
             "A rejected registration cannot change category.",
             code="ALREADY_REJECTED",
         )
-    if row.refund_status in {"initiated", "processing", "completed"}:
+    if (
+        is_cancelled_with_refund(row)
+        or row.refund_status
+        in {
+            "initiated",
+            "processing",
+            "completed",
+            "partially_refunded",
+        }
+    ):
         raise Conflict("A refunded registration cannot change category.")
     target = await category_for(db, edition_id, category_id)
     if not target.enabled:
@@ -2054,8 +2313,12 @@ async def admin_update_details(
             row.food_preference = code
     if "needs_accommodation" in payload:
         row.needs_accommodation = bool(payload.get("needs_accommodation"))
-
-    # Keep User and ParticipantProfile in sync without touching auth email.
+        # Keep the bill in step with the answer while it is still editable. A
+        # paid row is a desk correction and never re-priced here.
+        if row.payment_status not in ("paid", "refunded"):
+            db_settings = await settings_for(db, row.edition_id)
+            stay_enabled, _, stay_fee, _ = _stay_settings(db_settings)
+            row.stay_fee_paise = stay_fee if (row.needs_accommodation and stay_enabled) else 0
     user = await db.get(User, row.user_id)
     if user is not None:
         user.full_name = row.full_name
@@ -2187,7 +2450,18 @@ async def approve(
 ) -> CollegeRegistration:
     if row.payment_status != "paid":
         raise Conflict("Only a paid registration can be approved.", code="PAYMENT_REQUIRED")
-    if row.refund_status in {"completed", "processing", "initiated", "failed"}:
+    if is_cancelled_with_refund(row):
+        raise Conflict(
+            "A cancelled registration cannot be approved.",
+            code="ALREADY_CANCELLED",
+        )
+    if is_cancelled_with_refund(row) or row.refund_status in {
+        "completed",
+        "processing",
+        "initiated",
+        "failed",
+        "partially_refunded",
+    }:
         if not await _cancel_parked_refunds(db, row):
             raise Conflict("A registration under refund cannot be approved.")
     if row.verification_status == "approved":
@@ -2350,15 +2624,26 @@ async def _refund_or_park_pass(
     full_reason: str,
     try_gateway: bool,
     amount_paise: int | None = None,
+    refund_stay: bool | None = None,
 ) -> None:
     """Initiate a gateway pass refund or park a pending refund request.
 
     ``amount_paise`` lets the desk refund part of the pass at decision time; the
     rest stays on the registration and can be refunded later from the ledger.
+    ``refund_stay`` overrides the edition's stay-refund policy for this one
+    decision: ``True`` returns the hostel charge too, ``False`` keeps it back,
+    and ``None`` follows the edition default.
     """
     if row.payment_status != "paid":
         return
-    refundable = await _refundable_paise(db, row)
+    settings = await settings_for(db, row.edition_id)
+    policy_include_stay = (
+        bool(getattr(settings, "stay_refundable", True)) if settings else True
+    )
+    include_stay = policy_include_stay if refund_stay is None else bool(refund_stay)
+    ceiling = await _refund_ceiling(db, row, include_stay=include_stay)
+    committed = await _committed_refund_total_for(db, row)
+    refundable = max(0, ceiling - committed)
     amount = refundable if amount_paise is None else int(amount_paise)
     if amount > refundable:
         raise ValidationFailed(
@@ -2378,10 +2663,15 @@ async def _refund_or_park_pass(
                 actor_role,
                 amount_paise=amount,
                 note=f"Refund on cancellation: {full_reason}",
+                include_stay=include_stay,
             )
             return
         except Exception as exc:
-            if row.refund_status not in {"processing", "completed"}:
+            if row.refund_status not in {
+                "processing",
+                "completed",
+                "partially_refunded",
+            }:
                 row.refund_status = "failed"
             await db.flush()
             await notify(
@@ -2440,6 +2730,7 @@ async def reject(
     refund_events: bool = True,
     can_initiate_refund: bool = True,
     refund_amount_paise: int | None = None,
+    refund_stay: bool | None = None,
 ) -> CollegeRegistration:
     code = (reason_code or "").strip() or "other"
     custom = (reason or "").strip()
@@ -2501,6 +2792,7 @@ async def reject(
             # refund row so the finance desk approves it in the ledger.
             try_gateway=False,
             amount_paise=refund_amount_paise,
+            refund_stay=refund_stay,
         )
 
     await record(
@@ -2518,6 +2810,118 @@ async def reject(
             "refundEvents": bool(refund_events),
             "refundStatus": row.refund_status,
             "decidedBy": str(actor.id),
+        },
+    )
+    return row
+
+
+async def cancel_and_refund(
+    db: AsyncSession,
+    request: Request,
+    row: CollegeRegistration,
+    actor: User,
+    actor_role: str,
+    *,
+    amount_paise: int,
+    note: str | None,
+    refund_stay: bool | None = None,
+    reason_code: str = "cancellation_fee_retained",
+) -> CollegeRegistration:
+    """Cancel a registration and queue a partial refund in one transaction.
+
+    The cancellation cascade is the same one rejection uses (pass, QR, seats,
+    bed). The unrefunded refundable remainder is stored as the cancellation fee.
+    If queueing the refund fails, the exception propagates and the caller's
+    transaction rolls back, so a registration is never cancelled with no refund.
+    """
+    if is_cancelled_with_refund(row) or row.verification_status == "rejected":
+        raise Conflict("This registration is already cancelled.", code="ALREADY_CANCELLED")
+    if row.payment_status != "paid":
+        raise Conflict(
+            "Only a paid registration can be cancelled with a refund.",
+            code="PAYMENT_REQUIRED",
+        )
+    if not (note and note.strip()):
+        raise ValidationFailed("A reason is required to cancel and refund.")
+    amount = int(amount_paise)
+    if amount <= 0:
+        raise ValidationFailed("The refund amount must be greater than zero.")
+    settings = await settings_for(db, row.edition_id)
+    include_stay = (
+        bool(getattr(settings, "stay_refundable", True))
+        if refund_stay is None
+        else bool(refund_stay)
+    )
+    ceiling = await _refund_ceiling(db, row, include_stay=include_stay)
+    committed = await _committed_refund_total_for(db, row)
+    refundable = max(0, ceiling - committed)
+    if amount > refundable:
+        raise ValidationFailed(
+            f"Only {refundable} paise is still refundable on this registration.",
+            code="REFUND_EXCEEDS_COLLECTED",
+            details={"refundablePaise": refundable},
+        )
+    retained = max(0, refundable - amount)
+    reason = note.strip()[:2000]
+
+    row.verification_status = "rejected"
+    row.rejection_code = "cancelled_partial_refund"
+    row.rejection_reason = reason
+    row.decided_at = datetime.now(UTC)
+    row.decided_by = actor.id
+    _clear_compliance(row)
+
+    await _void_pass_and_documents(db, row)
+    from app.services.passes import release_event_entitlements
+
+    await release_event_entitlements(
+        db,
+        user_id=row.user_id,
+        edition_id=row.edition_id,
+        reason=f"Registration cancelled: {reason[:200]}",
+        refund_paid_events=False,
+        actor_id=actor.id,
+    )
+    # Full pool back: no cancellation fee, the normal full-refund path applies.
+    row.cancellation_fee_paise = retained if retained > 0 else 0
+
+    # Queue through the one refund service. Any failure here aborts the whole
+    # transaction, so the cancellation above is rolled back too.
+    await _refund_or_park_pass(
+        db,
+        request,
+        row,
+        actor,
+        actor_role,
+        reason_code=reason_code,
+        full_reason=f"Cancelled with partial refund: {reason}",
+        try_gateway=False,
+        amount_paise=amount,
+        refund_stay=refund_stay,
+    )
+    await notify(
+        db,
+        row,
+        "cancelled_partial_refund",
+        title="Registration cancelled",
+        values={
+            "amountPaise": amount,
+            "retainedPaise": retained,
+            "category": row.category_name,
+        },
+    )
+    await record(
+        db,
+        request,
+        actor_id=actor.id,
+        actor_role=actor_role,
+        action="college_registration.cancelled_and_refunded",
+        resource_type="college_registration",
+        resource_id=str(row.id),
+        after={
+            "amountRefundedPaise": amount,
+            "amountRetainedPaise": retained,
+            "reason": reason[:500],
         },
     )
     return row
@@ -2554,11 +2958,17 @@ async def request_documents(
             "This registration is already approved. Refund or reject it before asking for new documents.",
             code="ALREADY_APPROVED",
         )
-    if row.payment_status == "refunded" or row.refund_status in {
-        "completed",
-        "processing",
-        "initiated",
-    }:
+    if (
+        row.payment_status == "refunded"
+        or is_cancelled_with_refund(row)
+        or row.refund_status
+        in {
+            "completed",
+            "processing",
+            "initiated",
+            "partially_refunded",
+        }
+    ):
         raise Conflict("A refunded registration cannot be asked for documents.")
     row.verification_status = "resubmission_required"
     row.requested_documents = [doc for doc in documents if doc in DOC_DEFINITIONS]
@@ -2579,6 +2989,7 @@ async def request_documents(
             "reason": message,
             "category": row.category_name,
             "deadline": _deadline_label(deadline),
+            "documents": [DOC_DEFINITIONS.get(doc, doc) for doc in (row.requested_documents or [])],
         },
     )
     await record(
@@ -3018,13 +3429,13 @@ async def _committed_refund_total_for(db: AsyncSession, row: CollegeRegistration
     return total
 
 
-async def _collected_paise(db: AsyncSession, row: CollegeRegistration) -> int:
-    """Money actually captured for this pass.
+async def _absolute_collected_paise(db: AsyncSession, row: CollegeRegistration) -> int:
+    """Every rupee captured for this pass that a refund could ever return.
 
     ``fee_paise`` is rewritten by a downgrade, so it is not a safe proxy for
     what was paid: the pass order amount plus any captured category-change
-    delta is. Using the fee capped refunds too low after two downgrades and
-    made the "is this a full refund?" test wrong.
+    delta is. The hostel-stay charge is part of the order, so it is included
+    here; whether it is *offered* back is decided by ``_refund_ceiling``.
     """
     from app.services.payments import refundable_basis
 
@@ -3038,6 +3449,29 @@ async def _collected_paise(db: AsyncSession, row: CollegeRegistration) -> int:
     for delta in await _delta_orders(db, row):
         base += refundable_basis(delta)
     return base
+
+
+async def _refund_ceiling(
+    db: AsyncSession, row: CollegeRegistration, *, include_stay: bool
+) -> int:
+    """The most a refund may return, optionally keeping the stay money back."""
+    absolute = await _absolute_collected_paise(db, row)
+    if not include_stay:
+        absolute = max(0, absolute - int(row.stay_fee_paise or 0))
+    return absolute
+
+
+async def _collected_paise(db: AsyncSession, row: CollegeRegistration) -> int:
+    """Money captured for this pass that the edition's policy lets us refund.
+
+    A stay the organiser marked non-refundable is money the attendee keeps
+    paying for even when the pass is cancelled, so it never enters this
+    ceiling. The absolute figure (stay included) lives in
+    ``_absolute_collected_paise`` for the rare desk override.
+    """
+    settings = await settings_for(db, row.edition_id)
+    include_stay = bool(getattr(settings, "stay_refundable", True)) if settings else True
+    return await _refund_ceiling(db, row, include_stay=include_stay)
 
 
 async def refund_in_flight(db: AsyncSession, row: CollegeRegistration) -> bool:
@@ -3082,7 +3516,222 @@ async def _refundable_paise(db: AsyncSession, row: CollegeRegistration) -> int:
     if row.order_id is None:
         return 0
     committed = await _committed_refund_total_for(db, row)
-    return max(0, await _collected_paise(db, row) - committed)
+    mismatch = await _mismatch_refund_total(
+        db, row, ("pending", "processing", "processed")
+    )
+    return max(0, await _collected_paise(db, row) - max(0, committed - mismatch))
+
+
+async def _money_summary(db: AsyncSession, row: CollegeRegistration) -> dict:
+    """One source of truth for the admin money card.
+
+    Every figure comes from the payment order (what the gateway actually
+    collected, platform fee included) and the append-only refund ledger — never
+    recomputed from the pass/add-ons/stay separately.
+    """
+    order = await db.get(PaymentOrder, row.order_id) if row.order_id else None
+    if order is not None:
+        charged = int(order.amount_paise or 0)
+        platform_fee = int(getattr(order, "platform_fee_paise", 0) or 0)
+    else:
+        charged = int(row.fee_paise or 0) + int(row.additional_paid_paise or 0) + int(
+            row.stay_fee_paise or 0
+        )
+        platform_fee = 0
+    refunded_total = await _processed_refund_total_for(db, row)
+    mismatch_refunded = await _mismatch_refund_total(
+        db, row, ("pending", "processing", "processed")
+    )
+    # A mismatch refund returns stray money; it is not part of this order's pool.
+    refunded = max(0, refunded_total - mismatch_refunded)
+    refundable_remaining = await _refundable_paise(db, row)
+    net_retained = max(0, charged - refunded)
+    stored_fee = int(row.cancellation_fee_paise or 0)
+    later_refunds = await _later_refunds_total_paise(db, row)
+    policy_ceiling = await _collected_paise(db, row)
+    committed_total = await _committed_refund_total_for(db, row)
+    committed_normal = max(0, committed_total - mismatch_refunded)
+    policy_remaining = max(0, policy_ceiling - committed_normal)
+    adjustment = charged - platform_fee - (
+        int(row.fee_paise or 0)
+        + int(row.additional_paid_paise or 0)
+        + int(row.stay_fee_paise or 0)
+    )
+    return {
+        "chargedPaise": charged,
+        "passPaise": int(row.fee_paise or 0),
+        "addonsPaise": int(row.additional_paid_paise or 0),
+        "stayPaise": int(row.stay_fee_paise or 0),
+        "platformFeePaise": platform_fee,
+        "refundedPaise": refunded,
+        "refundablePaise": refundable_remaining,
+        "policyRefundablePaise": policy_remaining,
+        "cancellationFeeRetainedPaise": max(0, stored_fee - later_refunds),
+        "partialSettlementRetainedPaise": await _partial_settlement_retained_paise(db, row),
+        "amountMismatchPaise": mismatch_refunded,
+        "adjustmentPaise": adjustment,
+        "refundStatus": await _latest_refund_status(db, row),
+        "netRetainedPaise": net_retained,
+        "currency": "INR",
+    }
+
+
+async def _mismatch_refund_total(
+    db: AsyncSession, row: CollegeRegistration, statuses: tuple[str, ...]
+) -> int:
+    order_ids = await _refund_order_ids(db, row)
+    if not order_ids:
+        return 0
+    return int(
+        (
+            await db.execute(
+                select(func.coalesce(func.sum(Refund.amount_paise), 0)).where(
+                    Refund.order_id.in_(order_ids),
+                    Refund.reason_code == "amount_mismatch",
+                    Refund.status.in_(statuses),
+                )
+            )
+        ).scalars().one()
+        or 0
+    )
+
+
+async def _later_refunds_total_paise(
+    db: AsyncSession, row: CollegeRegistration
+) -> int:
+    """Processed refunds made after the cancel, excluding the cancellation refund.
+
+    A goodwill refund on a cancelled registration returns part of the retained
+    fee, so the card subtracts it (never below zero).
+    """
+    if not row.cancellation_fee_paise or row.decided_at is None:
+        return 0
+    order_ids = await _refund_order_ids(db, row)
+    if not order_ids:
+        return 0
+    return int(
+        (
+            await db.execute(
+                select(func.coalesce(func.sum(Refund.amount_paise), 0)).where(
+                    Refund.order_id.in_(order_ids),
+                    Refund.status == "processed",
+                    Refund.reason_code != "cancellation_fee_retained",
+                    Refund.created_at > row.decided_at,
+                )
+            )
+        ).scalars().one()
+        or 0
+    )
+
+
+async def _latest_refund_status(
+    db: AsyncSession, row: CollegeRegistration
+) -> str | None:
+    order_ids = await _refund_order_ids(db, row)
+    if not order_ids:
+        return None
+    return (
+        await db.execute(
+            select(Refund.status)
+            .where(Refund.order_id.in_(order_ids))
+            .order_by(Refund.created_at.desc())
+            .limit(1)
+        )
+    ).scalars().first()
+
+
+async def _partial_settlement_retained_paise(
+    db: AsyncSession, row: CollegeRegistration
+) -> int:
+    """Money dropped when finance settled less than the queued cancellation refund.
+
+    Computed from the rows: ``original_amount_paise - amount_paise`` on processed
+    cancellation refunds. Old rows with a null original show no line.
+    """
+    order_ids = await _refund_order_ids(db, row)
+    if not order_ids:
+        return 0
+    rows = (
+        await db.execute(
+            select(Refund).where(
+                Refund.order_id.in_(order_ids),
+                Refund.status == "processed",
+                Refund.reason_code == "cancellation_fee_retained",
+                Refund.original_amount_paise.is_not(None),
+            )
+        )
+    ).scalars()
+    return sum(
+        max(0, int(refund.original_amount_paise or 0) - int(refund.amount_paise or 0))
+        for refund in rows
+    )
+
+
+async def _refund_items(
+    db: AsyncSession, row: CollegeRegistration
+) -> list[dict]:
+    """Event seats and the stay this registration can refund by item."""
+    from app.models.commerce import Registration
+
+    seats = (
+        await db.execute(
+            select(Registration).where(
+                Registration.user_id == row.user_id,
+                Registration.edition_id == row.edition_id,
+                Registration.status == "confirmed",
+            )
+        )
+    ).scalars()
+    items = [
+        {
+            "id": f"event:{seat.id}",
+            "label": f"Event seat {seat.registration_number}",
+            "feePaise": int(seat.fee_paise or 0),
+        }
+        for seat in seats
+        if int(seat.fee_paise or 0) > 0
+    ]
+    if int(row.stay_fee_paise or 0) > 0:
+        items.append(
+            {
+                "id": "stay",
+                "label": "Hostel stay",
+                "feePaise": int(row.stay_fee_paise or 0),
+            }
+        )
+    return items
+
+
+async def _refunds_for(db: AsyncSession, row: CollegeRegistration) -> list[dict]:
+    """Every refund row for this registration, oldest first (append-only ledger)."""
+    order_ids = await _refund_order_ids(db, row)
+    if not order_ids:
+        return []
+    rows = list(
+        (
+            await db.execute(
+                select(Refund)
+                .where(Refund.order_id.in_(order_ids))
+                .order_by(Refund.created_at)
+            )
+        ).scalars()
+    )
+    return [
+        {
+            "id": str(r.id),
+            "orderId": str(r.order_id),
+            "amountPaise": int(r.amount_paise or 0),
+            "itemId": r.item_id,
+            "reasonCode": r.reason_code,
+            "reasonNote": r.reason_note,
+            "status": r.status,
+            "gatewayRefundId": r.gateway_refund_id,
+            "requestedBy": str(r.requested_by) if r.requested_by else None,
+            "createdAt": aware(r.created_at).isoformat() if r.created_at else None,
+            "processedAt": aware(r.processed_at).isoformat() if r.processed_at else None,
+        }
+        for r in rows
+    ]
 
 
 async def _refund_plan(
@@ -3110,6 +3759,50 @@ async def _refund_plan(
     return plan
 
 
+async def _item_paid_paise(
+    db: AsyncSession, row: CollegeRegistration, item_id: str
+) -> int | None:
+    """What the attendee paid for this item, or None if it is not theirs."""
+    if item_id == "stay":
+        return int(row.stay_fee_paise or 0)
+    if item_id.startswith("event:"):
+        from app.models.commerce import Registration
+
+        try:
+            reg_id = uuid.UUID(item_id.split(":", 1)[1])
+        except (ValueError, IndexError):
+            return None
+        reg = await db.get(Registration, reg_id)
+        if (
+            reg is None
+            or reg.user_id != row.user_id
+            or reg.edition_id != row.edition_id
+        ):
+            return None
+        return int(reg.fee_paise or 0)
+    return None
+
+
+async def _item_committed_paise(
+    db: AsyncSession, row: CollegeRegistration, item_id: str
+) -> int:
+    order_ids = await _refund_order_ids(db, row)
+    if not order_ids:
+        return 0
+    return int(
+        (
+            await db.execute(
+                select(func.coalesce(func.sum(Refund.amount_paise), 0)).where(
+                    Refund.order_id.in_(order_ids),
+                    Refund.item_id == item_id,
+                    Refund.status.in_(("pending", "processing", "processed")),
+                )
+            )
+        ).scalars().one()
+        or 0
+    )
+
+
 async def initiate_refund(
     db: AsyncSession,
     request: Request | None,
@@ -3119,6 +3812,10 @@ async def initiate_refund(
     *,
     amount_paise: int,
     note: str | None,
+    include_stay: bool | None = None,
+    reason_code: str | None = None,
+    idempotency_key: str | None = None,
+    item_id: str | None = None,
 ) -> Refund:
     # Two operators refunding at the same time both read "nothing refunded yet"
     # and could take more than was collected. The row lock serialises them.
@@ -3128,6 +3825,15 @@ async def initiate_refund(
         .with_for_update()
     )
     row = locked.scalars().first() or row
+
+    # Idempotency: a retried/double-clicked request returns the existing row
+    # instead of queueing the same money twice.
+    if idempotency_key:
+        existing_row = (
+            await db.execute(select(Refund).where(Refund.idempotency_key == idempotency_key))
+        ).scalars().first()
+        if existing_row is not None:
+            return existing_row
 
     if row.payment_status != "paid":
         raise Conflict("Only a paid registration can be refunded.", code="PAYMENT_REQUIRED")
@@ -3144,9 +3850,20 @@ async def initiate_refund(
     # remaining money could never be returned (a processed refund blocked
     # every later attempt). The total spans the base order *and* any paid
     # category-change delta, because both are money on this registration.
-    already_refunded = await _processed_refund_total_for(db, row)
+    # ``include_stay`` lets a desk decision override the edition's stay policy
+    # for a single refund; ``None`` follows the policy.
+    settings = await settings_for(db, row.edition_id)
+    policy_include_stay = (
+        bool(getattr(settings, "stay_refundable", True)) if settings else True
+    )
+    resolved_include_stay = (
+        policy_include_stay if include_stay is None else bool(include_stay)
+    )
     already_committed = await _committed_refund_total_for(db, row)
-    refundable = await _collected_paise(db, row) - already_committed
+    already_refunded = await _processed_refund_total_for(db, row)
+    refundable = (
+        await _refund_ceiling(db, row, include_stay=resolved_include_stay)
+    ) - already_committed
     if refundable <= 0:
         raise Conflict("This registration has already been refunded in full.")
     requested = int(amount_paise)
@@ -3161,6 +3878,16 @@ async def initiate_refund(
             code="REFUND_EXCEEDS_COLLECTED",
         )
     amount = requested
+    if item_id:
+        item_paid = await _item_paid_paise(db, row, item_id)
+        if item_paid is None:
+            raise ValidationFailed("That item does not belong to this registration.")
+        item_committed = await _item_committed_paise(db, row, item_id)
+        if item_committed + amount > item_paid:
+            raise ValidationFailed(
+                f"Only INR {(item_paid - item_committed) / 100:.2f} of that item is still refundable.",
+                code="REFUND_EXCEEDS_COLLECTED",
+            )
     # A gateway refund happens per captured payment, and a registration can own
     # two of them (the pass order and an upgrade order). The money is split
     # across those orders so a single desk action can still return the whole
@@ -3189,12 +3916,17 @@ async def initiate_refund(
             order_id=paid_order.id,
             transaction_id=transaction.id if transaction else None,
             amount_paise=slice_paise,
-            reason_code=row.rejection_code or "registration_rejected",
+            original_amount_paise=slice_paise,
+            item_id=item_id,
+            reason_code=reason_code or row.rejection_code or "registration_rejected",
             reason_note=note,
             status=refund_status,
             requested_by=actor.id if actor else None,
             approved_by=actor.id if actor else None,
             gateway_refund_id=order_gateway_refund_id,
+            # Only the headline slice carries the client key; split parts are
+            # children of the same logical refund.
+            idempotency_key=idempotency_key if not refunds else None,
         )
         db.add(refund)
         await db.flush()
@@ -3356,6 +4088,10 @@ async def refund_action(
     amount_paise: int | None,
     note: str | None,
     gateway_refund_id: str | None,
+    refund_stay: bool | None = None,
+    reason_code: str | None = None,
+    idempotency_key: str | None = None,
+    item_id: str | None = None,
 ) -> Refund:
     refund = await refund_for(db, row.id)
     if action == "initiate":
@@ -3366,18 +4102,52 @@ async def refund_action(
             if amount_paise is not None
             else (row.refund_amount_paise or row.fee_paise)
         )
-        return await initiate_refund(
+        settings = await settings_for(db, row.edition_id)
+        policy_include_stay = (
+            bool(getattr(settings, "stay_refundable", True)) if settings else True
+        )
+        include_stay = (
+            policy_include_stay if refund_stay is None else bool(refund_stay)
+        )
+        ceiling = max(
+            0,
+            await _refund_ceiling(db, row, include_stay=include_stay)
+            - await _committed_refund_total_for(db, row),
+        )
+        # A reason is mandatory in the UI; the API falls back to a recorded
+        # default so the ledger is never missing a reason (audit safety net).
+        resolved_reason = (reason_code or "").strip() or "customer_request"
+        result = await initiate_refund(
             db,
             request,
             row,
             actor,
             actor_role,
-            amount_paise=min(
-                requested,
-                await _refundable_paise(db, row),
-            ),
+            amount_paise=min(requested, ceiling),
             note=note,
+            include_stay=include_stay,
+            reason_code=resolved_reason,
+            idempotency_key=idempotency_key,
+            item_id=item_id,
         )
+        await record(
+            db,
+            request,
+            actor_id=actor.id if actor else None,
+            actor_role=actor_role,
+            action="college_registration.refund_initiated",
+            resource_type="college_registration",
+            resource_id=str(row.id),
+            before={"refundStatus": row.refund_status},
+            after={
+                "refundId": str(result.id),
+                "amountPaise": result.amount_paise,
+                "reasonCode": result.reason_code,
+                "includeStay": include_stay,
+                "idempotencyKey": idempotency_key,
+            },
+        )
+        return result
     if refund is None:
         # "Mark completed" used to fall through to initiate_refund, so a desk
         # operator recording a manual bank transfer instead started a real
@@ -3402,7 +4172,9 @@ async def refund_action(
         refund.status = "processing"
         if gateway_refund_id:
             refund.gateway_refund_id = gateway_refund_id
-        row.refund_status = "processing"
+        if refund.reason_code != "amount_mismatch":
+            row.refund_status = "processing"
+            row.refund_id = refund.id
         settled = await _processed_refund_total_for(db, row)
         in_flight = (
             await db.execute(
@@ -3412,19 +4184,23 @@ async def refund_action(
                 )
             )
         ).scalar() or 0
-        if settled + in_flight >= await _collected_paise(db, row):
+        if (
+            settled + in_flight >= await _collected_paise(db, row)
+            and refund.reason_code != "amount_mismatch"
+        ):
             # The whole payment is leaving. The bank may take days; the seat and
             # pass do not wait for it. Keeping the entitlement until the gateway
             # answered let an attendee use the convention (or resell the seat)
             # while their money was already on its way back.
             await _revoke_pass_for_registration(db, row)
-        await notify(
-            db,
-            row,
-            "refund_initiated",
-            title="Refund processing",
-            values={"amountPaise": refund.amount_paise, "category": row.category_name},
-        )
+        if refund.reason_code != "amount_mismatch":
+            await notify(
+                db,
+                row,
+                "refund_initiated",
+                title="Refund processing",
+                values={"amountPaise": refund.amount_paise, "category": row.category_name},
+            )
     elif action == "completed":
         reference = (gateway_refund_id or "").strip()
         if not reference and refund.gateway_refund_id:
@@ -3448,7 +4224,38 @@ async def refund_action(
         refund.status = "processed"
         refund.gateway_refund_id = reference
         refund.processed_at = datetime.now(UTC)
-        row.refund_status = "completed"
+        if refund.reason_code == "amount_mismatch":
+            # Nothing was fulfilled, so there is no registration state to
+            # complete. The order is refunded only once the money is confirmed.
+            order = await db.get(PaymentOrder, refund.order_id)
+            if order is not None and order.status == "created":
+                order.status = "refunded"
+            await db.flush()
+            await notify(
+                db,
+                row,
+                "refund_completed",
+                title="Refund completed",
+                values={
+                    "amountPaise": refund.amount_paise,
+                    "category": row.category_name,
+                    "refundReference": reference,
+                    "refundDate": datetime.now(UTC).strftime("%d %b %Y"),
+                },
+            )
+            await record(
+                db,
+                request,
+                actor_id=actor.id if actor else None,
+                actor_role=actor_role,
+                action="college_registration.refund_completed",
+                resource_type="college_registration",
+                resource_id=str(row.id),
+                after={"refundId": str(refund.id), "amountPaise": refund.amount_paise},
+            )
+            cache_delete_pattern("admin:dashboard:*")
+            return refund
+        row.refund_id = refund.id
         await db.flush()
         await _settle_refund_side_effects(db, refund)
         total_refunded = await _processed_refund_total_for(db, row)
@@ -3468,28 +4275,77 @@ async def refund_action(
                 row,
                 "partial_refund",
                 title="Partial refund recorded",
-                values={"amountPaise": refund.amount_paise, "category": row.category_name},
+                values={
+                    "amountPaise": refund.amount_paise,
+                    "category": row.category_name,
+                    "refundReference": reference,
+                    "stillRefundablePaise": max(
+                        0, await _collected_paise(db, row) - total_refunded
+                    ),
+                },
             )
+        row.refund_status = (
+            "completed" if row.payment_status == "refunded" else "partially_refunded"
+        )
         await notify(
             db,
             row,
             "refund_completed",
             title="Refund completed",
-            values={"amountPaise": refund.amount_paise, "category": row.category_name},
+            values={
+                "amountPaise": refund.amount_paise,
+                "category": row.category_name,
+                "refundReference": reference,
+                "refundDate": datetime.now(UTC).strftime("%d %b %Y"),
+            },
         )
     elif action == "failed":
         refund.status = "failed"
-        row.refund_status = "failed"
-        await notify(
-            db,
-            row,
-            "refund_failed",
-            title="Refund failed",
-            values={"reason": note or "the payment gateway rejected it"},
-        )
+        if refund.reason_code != "amount_mismatch":
+            processed = await _processed_refund_total_for(db, row)
+            if processed > 0:
+                # Earlier partials are still back: keep the partial state and
+                # point at the latest row that actually settled.
+                row.refund_status = "partially_refunded"
+                row.refund_amount_paise = processed
+                latest = (
+                    await db.execute(
+                        select(Refund)
+                        .where(
+                            Refund.order_id.in_(await _refund_order_ids(db, row)),
+                            Refund.status == "processed",
+                        )
+                        .order_by(Refund.created_at.desc())
+                        .limit(1)
+                    )
+                ).scalars().first()
+                row.refund_id = latest.id if latest is not None else None
+            elif int(refund.amount_paise or 0) < await _collected_paise(db, row):
+                # A first partial that never moved: restore the previous state.
+                row.refund_status = "not_initiated"
+                row.refund_id = None
+                row.refund_amount_paise = 0
+            else:
+                row.refund_status = "failed"
+            await notify(
+                db,
+                row,
+                "refund_failed",
+                title="Refund failed",
+                values={
+                    "amountPaise": refund.amount_paise,
+                    "reason": note or "the payment gateway rejected it",
+                },
+            )
     elif action == "retry":
         refund.status = "pending"
-        row.refund_status = "initiated"
+        if refund.reason_code != "amount_mismatch":
+            row.refund_id = refund.id
+            row.refund_status = (
+                "partially_refunded"
+                if await _processed_refund_total_for(db, row) > 0
+                else "initiated"
+            )
     else:
         raise ValidationFailed("Unknown refund action.")
     if note:
@@ -3541,6 +4397,16 @@ async def sync_gateway_refund(
         return
     refund.status = "failed" if failed else "processed"
     refund.processed_at = datetime.now(UTC)
+    if refund.reason_code == "amount_mismatch":
+        # A mismatch refund only returns stray money. It never touches the
+        # registration or any entitlement. The order is bookkeeping: mark it
+        # refunded only when it was never fulfilled, so a legitimately paid
+        # order keeps its normal refund path.
+        order = await db.get(PaymentOrder, refund.order_id)
+        if order is not None and not failed and order.status == "created":
+            order.status = "refunded"
+        await db.flush()
+        return
     # A registration keeps only the *latest* refund id, so a webhook for an
     # earlier refund on the same order used to find nothing and leave the
     # registration untouched while the ledger said "processed".
@@ -3598,14 +4464,35 @@ async def sync_gateway_refund(
         settled = await _processed_refund_total(db, refund.order_id)
         if settled > 0 or row.payment_status == "refunded":
             # Another refund on this registration did settle; a failed slice
-            # must not undo it.
+            # must not undo it. Keep the state and the latest settled row.
+            if settled > 0 and row.payment_status != "refunded":
+                row.refund_status = "partially_refunded"
+                latest = (
+                    await db.execute(
+                        select(Refund)
+                        .where(
+                            Refund.order_id.in_(await _refund_order_ids(db, row)),
+                            Refund.status == "processed",
+                        )
+                        .order_by(Refund.created_at.desc())
+                        .limit(1)
+                    )
+                ).scalars().first()
+                row.refund_id = latest.id if latest is not None else None
             logger.warning(
                 "ignored_refund_failed_for_registration registration=%s status=%s",
                 row.id,
                 row.refund_status,
             )
             return
-        row.refund_status = "failed"
+        if int(refund.amount_paise or 0) < await _collected_paise(db, row):
+            # A partial that never moved: put the registration back as it was
+            # before this refund was initiated.
+            row.refund_status = "not_initiated"
+            row.refund_id = None
+            row.refund_amount_paise = 0
+        else:
+            row.refund_status = "failed"
         # The money never left, so the order is payable (and refundable) again
         # instead of looking settled on the finance screen.
         order = await db.get(PaymentOrder, refund.order_id)
@@ -3613,9 +4500,15 @@ async def sync_gateway_refund(
             order.status = "paid"
         if row.payment_status == "refunded":
             row.payment_status = "paid"
-        await notify(db, row, "refund_failed", title="Refund failed")
+        await notify(
+            db,
+            row,
+            "refund_failed",
+            title="Refund failed",
+            values={"amountPaise": refund.amount_paise, "reason": "the gateway rejected it"},
+        )
     else:
-        row.refund_status = "completed"
+        row.refund_id = refund.id
         await db.flush()
         await _settle_refund_side_effects(db, refund)
         # Order-level truth first: this order's own money is back, so it is
@@ -3634,6 +4527,9 @@ async def sync_gateway_refund(
         if total_refunded >= await _collected_paise(db, row):
             row.payment_status = "refunded"
             await _revoke_pass_for_registration(db, row)
+        row.refund_status = (
+            "completed" if row.payment_status == "refunded" else "partially_refunded"
+        )
         await notify(
             db,
             row,
@@ -3703,11 +4599,17 @@ async def decide_category_change(
             "A rejected registration cannot change category.",
             code="ALREADY_REJECTED",
         )
-    if row.payment_status == "refunded" or row.refund_status in {
-        "completed",
-        "processing",
-        "initiated",
-    }:
+    if (
+        row.payment_status == "refunded"
+        or is_cancelled_with_refund(row)
+        or row.refund_status
+        in {
+            "completed",
+            "processing",
+            "initiated",
+            "partially_refunded",
+        }
+    ):
         raise Conflict("A refunded registration cannot change category.")
     target = await category_for(db, row.edition_id, change.to_category_id)
     if not approve_change:
@@ -4052,6 +4954,7 @@ async def update_config(
             "accepted_formats": "accepted_formats",
             "max_upload_bytes": "max_upload_bytes",
             "allow_resubmission": "allow_resubmission",
+            "allow_participant_cancellation": "allow_participant_cancellation",
             "allow_drive_links": "allow_drive_links",
             "broadcast_url": "broadcast_url",
             "helpdesk_phone": "helpdesk_phone",
@@ -4060,6 +4963,12 @@ async def update_config(
             "approval_message": "approval_message",
             "rejection_message": "rejection_message",
             "notification_templates": "notification_templates",
+            "stay_enabled": "stay_enabled",
+            "stay_limit": "stay_limit",
+            "stay_fee_paise": "stay_fee_paise",
+            "stay_refundable": "stay_refundable",
+            "platform_fee_on_stay": "platform_fee_on_stay",
+            "stay_hold_minutes": "stay_hold_minutes",
         }
         for key, attr in field_map.items():
             if key in settings_update:
@@ -4127,9 +5036,11 @@ async def admin_rows(
     elif state == "refunded":
         stmt = stmt.where(CollegeRegistration.refund_status == "completed")
     elif state == "partially_refunded":
+        stmt = stmt.where(CollegeRegistration.refund_status == "partially_refunded")
+    elif state == "cancelled_partial_refund":
         stmt = stmt.where(
-            CollegeRegistration.refund_status == "completed",
-            CollegeRegistration.payment_status == "paid",
+            CollegeRegistration.verification_status == "rejected",
+            CollegeRegistration.rejection_code == "cancelled_partial_refund",
         )
     elif state == "compliance_due":
         stmt = stmt.where(
@@ -4175,6 +5086,7 @@ async def admin_rows(
         "pendingVerification": 0,
         "approved": 0,
         "rejected": 0,
+        "cancelledPartialRefund": 0,
         "refundPending": 0,
         "refundFailed": 0,
         "complianceDue": 0,
@@ -4187,7 +5099,16 @@ async def admin_rows(
     for key, condition in (
         ("pendingVerification", CollegeRegistration.verification_status == "pending_verification"),
         ("approved", CollegeRegistration.verification_status == "approved"),
-        ("rejected", CollegeRegistration.verification_status == "rejected"),
+        (
+            "rejected",
+            (CollegeRegistration.verification_status == "rejected")
+            & (CollegeRegistration.rejection_code != "cancelled_partial_refund"),
+        ),
+        (
+            "cancelledPartialRefund",
+            (CollegeRegistration.verification_status == "rejected")
+            & (CollegeRegistration.rejection_code == "cancelled_partial_refund"),
+        ),
         ("refundPending", CollegeRegistration.refund_status.in_(["initiated", "processing"])),
         ("refundFailed", CollegeRegistration.refund_status == "failed"),
         (
@@ -4295,6 +5216,7 @@ async def admin_rows(
             "gender": decode_gender(row.gender),
             "foodPreference": decode_food(row.food_preference),
             "needsAccommodation": bool(row.needs_accommodation),
+            "stayFeePaise": int(row.stay_fee_paise or 0),
             "photoDocumentId": (
                 str(photo_documents[row.id]) if row.id in photo_documents else None
             ),
@@ -4303,7 +5225,7 @@ async def admin_rows(
             "categoryName": row.category_name,
             "feePaise": row.fee_paise,
             "additionalPaidPaise": row.additional_paid_paise or 0,
-            "totalPaidPaise": row.fee_paise + (row.additional_paid_paise or 0),
+            "totalPaidPaise": row.fee_paise + (row.additional_paid_paise or 0) + int(row.stay_fee_paise or 0),
             "paymentStatus": row.payment_status,
             "verificationStatus": row.verification_status,
             "refundStatus": row.refund_status,
@@ -4342,7 +5264,17 @@ async def admin_detail(
         )
     ).scalar_one_or_none()
     refund = await refund_for(db, row.id)
+    db_settings = await settings_for(db, row.edition_id)
+    stay_enabled, stay_limit, stay_fee, stay_refundable = _stay_settings(db_settings)
     payload["adminNotes"] = row.admin_notes
+    # Stay policy for this edition, so the desk UI can default the per-case
+    # "refund the stay" choice and show the bed price without another request.
+    payload["stayPolicy"] = {
+        "enabled": stay_enabled,
+        "limit": stay_limit,
+        "feePaise": stay_fee,
+        "refundable": stay_refundable,
+    }
     payload["decision"] = {
         "decidedAt": payload.get("decidedAt"),
         "rejectionCode": row.rejection_code,
@@ -4354,6 +5286,7 @@ async def admin_detail(
             "id": str(refund.id),
             "status": refund.status,
             "amountPaise": refund.amount_paise,
+            "itemId": refund.item_id,
             "reasonCode": refund.reason_code,
             "reasonNote": refund.reason_note,
             "gatewayRefundId": refund.gateway_refund_id,
@@ -4393,6 +5326,10 @@ async def admin_detail(
             )
         ).scalars()
     ]
+    # Money source-of-truth + append-only refund ledger for the admin card.
+    payload["money"] = await _money_summary(db, row)
+    payload["refunds"] = await _refunds_for(db, row)
+    payload["refundItems"] = await _refund_items(db, row)
     return payload
 
 

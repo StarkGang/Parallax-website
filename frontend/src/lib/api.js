@@ -111,12 +111,23 @@ export function api(path, options = {}) {
 
 async function runRequest(
   path,
-  { method = 'GET', body, form, retry = true, steppedUp = false, timeoutMs, headers: extraHeaders } = {},
+  {
+    method = 'GET',
+    body,
+    form,
+    retry = true,
+    steppedUp = false,
+    timeoutMs,
+    headers: extraHeaders,
+  } = {},
 ) {
   const headers = { ...(extraHeaders || {}) };
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timeout = controller
-    ? setTimeout(() => controller.abort(), timeoutMs ?? (form ? UPLOAD_TIMEOUT_MS : DEFAULT_TIMEOUT_MS))
+    ? setTimeout(
+        () => controller.abort(),
+        timeoutMs ?? (form ? UPLOAD_TIMEOUT_MS : DEFAULT_TIMEOUT_MS),
+      )
     : null;
 
   const init = { method, credentials: 'include', headers };
@@ -174,14 +185,29 @@ async function runRequest(
     if (res.status === 403 && error?.code === 'CSRF_INVALID' && retry) {
       await refreshCsrf();
       // Bypass the shared-read map: this is a retry of the same request.
-      return runRequest(path, { method, body, form, retry: false, timeoutMs, headers: extraHeaders });
+      return runRequest(path, {
+        method,
+        body,
+        form,
+        retry: false,
+        timeoutMs,
+        headers: extraHeaders,
+      });
     }
     if (res.status === 401) unauthorizedHandler?.();
     const code = error?.code || '';
     if (code === 'STEP_UP_REQUIRED' && stepUpHandler && !steppedUp) {
       const confirmed = await stepUpHandler(error);
       if (confirmed) {
-        return runRequest(path, { method, body, form, retry: false, steppedUp: true, timeoutMs, headers: extraHeaders });
+        return runRequest(path, {
+          method,
+          body,
+          form,
+          retry: false,
+          steppedUp: true,
+          timeoutMs,
+          headers: extraHeaders,
+        });
       }
     }
     // A staff account that cannot complete enrolment/conversion yet gets a
@@ -266,8 +292,13 @@ export const portalApi = {
   registrations: (editionId) => api(`/editions/${editionId}/registrations`),
   registerAddons: (editionId, eventIds) =>
     api(`/editions/${editionId}/registrations`, { method: 'POST', body: { eventIds } }),
-  cancelRegistration: (editionId, registrationId) =>
-    api(`/editions/${editionId}/registrations/${registrationId}`, { method: 'DELETE' }),
+  requestCancellation: (editionId, registrationId, reason) =>
+    api(`/editions/${editionId}/registrations/${registrationId}/cancellation-request`, {
+      method: 'POST',
+      body: { reason },
+    }),
+  withdrawCancellationRequest: (editionId, requestId) =>
+    api(`/editions/${editionId}/cancellation-requests/${requestId}`, { method: 'DELETE' }),
   teams: (editionId) => api(`/editions/${editionId}/teams`),
   createTeam: (editionId, payload) =>
     api(`/editions/${editionId}/teams`, { method: 'POST', body: payload }),
@@ -309,21 +340,18 @@ export const registrationApi = {
     api(`/editions/${editionId}/registration/documents/${docType}`, {
       method: 'DELETE',
     }),
-  submit: (editionId) =>
-    api(`/editions/${editionId}/registration/submit`, { method: 'POST' }),
+  submit: (editionId) => api(`/editions/${editionId}/registration/submit`, { method: 'POST' }),
   verifyPayment: (editionId, payload) =>
     api(`/editions/${editionId}/registration/payment/verify`, {
       method: 'POST',
       body: payload,
     }),
-  payment: (editionId, orderId) =>
-    api(`/editions/${editionId}/registration/payments/${orderId}`),
+  payment: (editionId, orderId) => api(`/editions/${editionId}/registration/payments/${orderId}`),
   mockPay: (editionId, orderId) =>
     api(`/editions/${editionId}/registration/payments/${orderId}/mock`, {
       method: 'POST',
     }),
-  resubmit: (editionId) =>
-    api(`/editions/${editionId}/registration/resubmit`, { method: 'POST' }),
+  resubmit: (editionId) => api(`/editions/${editionId}/registration/resubmit`, { method: 'POST' }),
   markNotificationRead: (editionId, id) =>
     api(`/editions/${editionId}/registration/notifications/${id}/read`, {
       method: 'POST',
@@ -340,8 +368,7 @@ export const registrationApi = {
   },
   receiptUrl: (editionId) => `${API_BASE}/editions/${editionId}/registration/receipt`,
   qrToken: (editionId) => api(`/editions/${editionId}/registration/qr-token`),
-  confirmationUrl: (editionId) =>
-    `${API_BASE}/editions/${editionId}/registration/confirmation`,
+  confirmationUrl: (editionId) => `${API_BASE}/editions/${editionId}/registration/confirmation`,
   passCardUrl: (editionId) => `${API_BASE}/editions/${editionId}/registration/pass-card`,
 };
 
@@ -388,8 +415,7 @@ export const adminApi = {
   updateEvent: (editionId, eventId, payload) =>
     api(`${adminBase(editionId)}/events/${eventId}`, { method: 'PATCH', body: payload }),
   icons: (editionId) => api(`${adminBase(editionId)}/icons`),
-  uploadIcon: (editionId, form) =>
-    api(`${adminBase(editionId)}/icons`, { method: 'POST', form }),
+  uploadIcon: (editionId, form) => api(`${adminBase(editionId)}/icons`, { method: 'POST', form }),
   uploadBanner: (editionId, form) =>
     api(`${adminBase(editionId)}/banner-upload`, { method: 'POST', form }),
   uploadCredentialPhoto: (editionId, form) =>
@@ -412,8 +438,7 @@ export const adminApi = {
     api(`${adminBase(editionId)}/refunds/${refundId}/process`, { method: 'POST' }),
   registrations: (editionId, params = {}) =>
     api(`${adminBase(editionId)}/registrations${query(params)}`),
-  teams: (editionId, params = {}) =>
-    api(`${adminBase(editionId)}/teams${query(params)}`),
+  teams: (editionId, params = {}) => api(`${adminBase(editionId)}/teams${query(params)}`),
   toggleTeamLock: (editionId, teamId) =>
     api(`${adminBase(editionId)}/teams/${teamId}/lock`, { method: 'POST' }),
   disbandTeam: (editionId, teamId) =>
@@ -434,6 +459,18 @@ export const adminApi = {
     }),
   eventRoster: (editionId, eventId, params = {}) =>
     api(`${adminBase(editionId)}/events/${eventId}/roster${query(params)}`),
+  cancellationRequests: (editionId, status = 'pending') =>
+    api(`${adminBase(editionId)}/registration/cancellation-requests${query({ status })}`),
+  approveCancellationRequest: (editionId, requestId, payload = {}) =>
+    api(`${adminBase(editionId)}/registration/cancellation-requests/${requestId}/approve`, {
+      method: 'POST',
+      body: payload,
+    }),
+  rejectCancellationRequest: (editionId, requestId, note) =>
+    api(`${adminBase(editionId)}/registration/cancellation-requests/${requestId}/reject`, {
+      method: 'POST',
+      body: { note },
+    }),
   markAttendance: (editionId, payload) =>
     api(`${adminBase(editionId)}/attendance/mark`, { method: 'POST', body: payload }),
   deleteAttendance: (editionId, attendanceId) =>
@@ -442,14 +479,20 @@ export const adminApi = {
   createAnnouncement: (editionId, payload) =>
     api(`${adminBase(editionId)}/announcements`, { method: 'POST', body: payload }),
   updateAnnouncement: (editionId, announcementId, payload) =>
-    api(`${adminBase(editionId)}/announcements/${announcementId}`, { method: 'PATCH', body: payload }),
+    api(`${adminBase(editionId)}/announcements/${announcementId}`, {
+      method: 'PATCH',
+      body: payload,
+    }),
   deleteAnnouncement: (editionId, announcementId) =>
     api(`${adminBase(editionId)}/announcements/${announcementId}`, { method: 'DELETE' }),
   audit: (editionId, params = {}) => api(`${adminBase(editionId)}/audit${query(params)}`),
+  notifications: (editionId, params = {}) =>
+    api(`${adminBase(editionId)}/notifications${query(params)}`),
+  resendNotification: (editionId, notificationId) =>
+    api(`${adminBase(editionId)}/notifications/${notificationId}/resend`, { method: 'POST' }),
   dbPlaygroundSeed: (editionId, payload) =>
     api(`${adminBase(editionId)}/db-playground/seed`, { method: 'POST', body: payload }),
-  attendance: (editionId, params = {}) =>
-    api(`${adminBase(editionId)}/attendance${query(params)}`),
+  attendance: (editionId, params = {}) => api(`${adminBase(editionId)}/attendance${query(params)}`),
   checkin: (editionId, payload) =>
     api(`${adminBase(editionId)}/checkin`, { method: 'POST', body: payload }),
   recentCheckins: (editionId) => api(`${adminBase(editionId)}/recent-checkins`),
@@ -458,8 +501,7 @@ export const adminApi = {
     api(`${registrationAdminBase(editionId)}/config`, { method: 'PATCH', body: payload }),
   collegeRegistrations: (editionId, params = {}) =>
     api(`${registrationAdminBase(editionId)}${query(params)}`),
-  collegeRegistration: (editionId, id) =>
-    api(`${registrationAdminBase(editionId)}/${id}`),
+  collegeRegistration: (editionId, id) => api(`${registrationAdminBase(editionId)}/${id}`),
   addRegistrationNote: (editionId, id, note) =>
     api(`${registrationAdminBase(editionId)}/${id}/notes`, {
       method: 'POST',

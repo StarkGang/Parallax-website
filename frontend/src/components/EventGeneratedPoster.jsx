@@ -208,7 +208,7 @@ function PosterIcon({ iconId, category }) {
 }
 
 const baseUrl = import.meta.env.BASE_URL || '/';
-const ISTE_LOGO = `${baseUrl}images/Parallax Brochure Design Assets/Parallax Design Utilities/logos/Iste_logo.png`;
+const ISTE_LOGO = `${baseUrl}images/brand/iste-logo.png`;
 const NSSCE_LOGO = `${baseUrl}images/nssce-logo-white.png`;
 
 function formatPosterDate(raw) {

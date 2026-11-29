@@ -502,6 +502,16 @@ async def close_event(
     )
 
     order_ids: list[uuid.UUID] = []
+    # Closing an event closes any pending participant cancellation request for
+    # its seats: there is nothing left for the desk to decide.
+    from app.services import cancellation_requests as cancellation_service
+
+    await cancellation_service.supersede_for_event(
+        db,
+        event.id,
+        reason="The event was cancelled by the organisers.",
+        actor_id=actor_id,
+    )
     for reg in regs:
         reg.status = "cancelled"
         reg.cancelled_at = datetime.now(UTC)
@@ -759,6 +769,7 @@ async def upsert_event(
         "registration_opens_at",
         "registration_closes_at",
         "requires_approval",
+        "allow_participant_cancellation",
         "icon_id",
         "banner_url",
         "accent",
@@ -877,6 +888,9 @@ async def event_admin_payload(db: AsyncSession, event: Event) -> dict[str, Any]:
         "registrationOpensAt": _aware(event.registration_opens_at).isoformat() if event.registration_opens_at else None,
         "registrationClosesAt": _aware(event.registration_closes_at).isoformat() if event.registration_closes_at else None,
         "requiresApproval": event.requires_approval,
+        "allowParticipantCancellation": bool(
+            getattr(event, "allow_participant_cancellation", True)
+        ),
         "iconId": str(event.icon_id) if event.icon_id else None,
         "bannerUrl": event.banner_url,
         "accent": event.accent,

@@ -1,6 +1,11 @@
 """Idempotent demo seed for local development.
 
-Prices, caps, event rules, icons and copy all live here.
+Prices, caps, event rules, icons and copy all live here. The seed tracks the
+current model shape: every rich-text field stores its sanitised HTML render,
+event guides are filled for the formats that use them, and the demo
+announcement is published so the public pages have something to show. Existing
+demo databases are upgraded in place (empty fields only) instead of being
+duplicated or overwritten.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -9,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.permissions import Role
+from app.core.text import render_markdown
 
 import logging
 
@@ -198,6 +204,24 @@ SUMMARIES = {
 }
 
 
+def _solo_guide_md(title: str) -> str:
+    return (
+        f"## Entering {title} on your own\n\n"
+        "1. Sign in and open the portal before the registration window closes.\n"
+        "2. Add the event to your pass; documents are only asked for when the event needs them.\n"
+        "3. Carry your college ID and your pass QR to the desk on the day.\n"
+    )
+
+
+def _team_guide_md(title: str) -> str:
+    return (
+        f"## Entering {title} as a team\n\n"
+        "1. The team leader creates the team from the portal and shares the invite code.\n"
+        "2. Every member joins with that code and holds an active pass for the edition.\n"
+        "3. Lock the roster before the event starts; later changes go through the desk.\n"
+    )
+
+
 def _at(days_from_now: int, hour: int = 9, minute: int = 0) -> datetime:
     """Anchor the demo schedule to today so a fresh seed is always usable."""
     base = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -283,6 +307,71 @@ async def _refresh_demo_timeline(db: AsyncSession, edition: ConventionEdition) -
     await db.flush()
 
 
+DEMO_ANNOUNCEMENT_TITLE = "Welcome to Parallax 2027!"
+
+
+async def _upgrade_demo_content(db: AsyncSession, edition: ConventionEdition) -> None:
+    """Bring an existing demo database up to the current seed structure.
+
+    Only additive: empty rich-text/guide fields are filled and the demo
+    announcement is published. Admin-edited prose, prices and any non-empty
+    value are never overwritten. Restricted to local SQLite demo databases,
+    exactly like ``_refresh_demo_timeline``.
+    """
+    settings = get_settings()
+    if settings.app_env not in ("development", "test") or not settings.seed_demo_data:
+        return
+    if not settings.database_url.startswith("sqlite"):
+        return
+    if edition.slug != EDITION_SLUG:
+        return
+
+    rows = list(
+        (await db.execute(select(Event).where(Event.edition_id == edition.id))).scalars()
+    )
+    by_slug = {row.slug: row for row in rows}
+    for sort_idx, (slug, _title, _cat, _fmt, _base, _addon, _icon, _feat, _cap, team_sz) in enumerate(EVENTS):
+        ev = by_slug.get(slug)
+        if ev is None:
+            continue
+        if not (ev.description_html or "").strip() and ev.description_md:
+            ev.description_html = render_markdown(ev.description_md)
+        if not (ev.rules_html or "").strip() and ev.rules_md:
+            ev.rules_html = render_markdown(ev.rules_md)
+        if not (ev.prizes_html or "").strip() and ev.prizes_md:
+            ev.prizes_html = render_markdown(ev.prizes_md)
+        if not (ev.solo_guide_md or "").strip():
+            ev.solo_guide_md = _solo_guide_md(ev.title)
+        if not (ev.team_guide_md or "").strip() and (ev.team_max_size or 1) > 1:
+            ev.team_guide_md = _team_guide_md(ev.title)
+        if not (ev.capacity_unit or "").strip():
+            ev.capacity_unit = "participants"
+        if not ev.sort_order:
+            ev.sort_order = sort_idx
+
+    announcements = list(
+        (
+            await db.execute(
+                select(Announcement).where(Announcement.edition_id == edition.id)
+            )
+        ).scalars()
+    )
+    for announcement in announcements:
+        if DEMO_ANNOUNCEMENT_TITLE not in (announcement.title or ""):
+            continue
+        if not (announcement.body_html or "").strip() and announcement.body_md:
+            announcement.body_html = render_markdown(announcement.body_md)
+        if announcement.status == "draft":
+            announcement.status = "published"
+        if not announcement.show_on_home:
+            announcement.show_on_home = True
+        if not announcement.cta_url:
+            announcement.cta_url = "/portal/instructions"
+            announcement.cta_label = "Open the portal"
+
+    await db.flush()
+
+
 REGISTRATION_CATEGORIES = (
     (
         "iste_member",
@@ -360,6 +449,17 @@ async def ensure_registration_config(
                 "resubmit corrected documents if allowed."
             ),
             notification_templates={},
+            # Cancellation, helpdesk and hostel-stay defaults. The stay is off
+            # for the demo edition so the registration form stays short.
+            allow_participant_cancellation=True,
+            allow_drive_links=False,
+            helpdesk_phone="+91 94460 00000",
+            stay_enabled=False,
+            stay_limit=0,
+            stay_fee_paise=0,
+            stay_refundable=True,
+            platform_fee_on_stay=False,
+            stay_hold_minutes=30,
         )
         db.add(settings)
         await db.flush()
@@ -450,6 +550,11 @@ async def seed_if_empty(db: AsyncSession) -> None:
             selection_change_deadline=datetime(2027, 1, 8, 18, 0, tzinfo=UTC),
             refund_rules={"allowed": True, "deadlineHours": 48},
             gst_note="Inclusive of all applicable taxes",
+            # Explicit current defaults: price the allowance pack cheapest-first
+            # and do not add a platform fee to demo payments.
+            allowance_pack_order=0,
+            platform_fee_bps=0,
+            platform_fee_exempt_under_paise=0,
             reason="Initial policy for Parallax 2027",
         )
         db.add(policy)
@@ -497,7 +602,7 @@ async def seed_if_empty(db: AsyncSession) -> None:
         }
 
         # Seed events
-        for (
+        for sort_idx, (
             slug,
             title,
             cat_slug,
@@ -508,10 +613,17 @@ async def seed_if_empty(db: AsyncSession) -> None:
             featured,
             cap,
             team_sz,
-        ) in EVENTS:
+        ) in enumerate(EVENTS):
             day_num, s_hr, s_min, e_hr, e_min, room = event_schedules.get(
                 slug, (1, 10, 0, 13, 0, "Seminar Hall A")
             )
+            description_md = f"# {title}\n\nDetailed guidelines for {title}."
+            rules_md = (
+                "1. Follow the standard code of conduct.\n"
+                "2. Decisions of the judges are final."
+            )
+            prizes_md = "1st Prize: Rs. 10,000\n2nd Prize: Rs. 5,000"
+            is_team = team_sz[1] > 1
             ev = Event(
                 edition_id=edition.id,
                 category_id=cats[cat_slug].id,
@@ -519,9 +631,14 @@ async def seed_if_empty(db: AsyncSession) -> None:
                 slug=slug,
                 title=title,
                 summary=SUMMARIES.get(slug, title),
-                description_md=f"# {title}\n\nDetailed guidelines for {title}.",
-                rules_md="1. Follow standard code of conduct.\n2. Decisions of judges are final.",
-                prizes_md="1st Prize: Rs. 10,000\n2nd Prize: Rs. 5,000",
+                description_md=description_md,
+                description_html=render_markdown(description_md),
+                solo_guide_md=_solo_guide_md(title),
+                team_guide_md=_team_guide_md(title) if is_team else "",
+                rules_md=rules_md,
+                rules_html=render_markdown(rules_md),
+                prizes_md=prizes_md,
+                prizes_html=render_markdown(prizes_md),
                 format=fmt,
                 team_min_size=team_sz[0],
                 team_max_size=team_sz[1],
@@ -529,23 +646,36 @@ async def seed_if_empty(db: AsyncSession) -> None:
                 included_eligible=True,
                 addon_price_paise=addon_pr,
                 capacity=cap,
+                capacity_unit="participants",
                 starts_at=_at(day_num, s_hr, s_min),
                 ends_at=_at(day_num, e_hr, e_min),
                 registration_opens_at=_at(-30, 0, 0),
                 registration_closes_at=_at(day_num, s_hr - 1, 0),
                 venue_room=room,
+                requires_approval=False,
+                allow_participant_cancellation=True,
                 status="published",
+                sort_order=sort_idx,
                 is_featured=featured,
                 accent=cats[cat_slug].accent,
             )
             db.add(ev)
 
-        # Seed announcements
+        # Seed announcements (published + on the home page, with a rendered body)
+        announcement_md = (
+            "Registrations are officially open for all technical and robotics "
+            "events at NSS College of Engineering."
+        )
         a = Announcement(
             edition_id=edition.id,
             title="Welcome to Parallax 2027!",
-            body_md="Registrations are officially open for all technical and robotics events at NSS College of Engineering.",
+            body_md=announcement_md,
+            body_html=render_markdown(announcement_md),
             audience="public",
+            cta_label="Open the portal",
+            cta_url="/portal/instructions",
+            show_on_home=True,
+            status="published",
             published_at=_at(0, 8, 0),
         )
         db.add(a)
@@ -553,6 +683,7 @@ async def seed_if_empty(db: AsyncSession) -> None:
         edition = ext
         await _refresh_demo_timeline(db, edition)
 
+    await _upgrade_demo_content(db, edition)
     await ensure_registration_config(db, edition)
 
     # Seed administrator / owner (configurable via env BOOTSTRAP_OWNER_EMAIL or DEV_ADMIN_EMAIL)

@@ -145,6 +145,7 @@ class EventUpsert(StrictCamelModel):
     registration_opens_at: datetime | None = None
     registration_closes_at: datetime | None = None
     requires_approval: bool = False
+    allow_participant_cancellation: bool = True
     icon_id: uuid.UUID | None = None
     banner_url: str | None = None
     accent: str = Field(default="cyan", pattern="^(cyan|amber|orange|violet|lime|rose|ice)$")

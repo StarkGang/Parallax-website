@@ -1089,28 +1089,29 @@
   height: 12px;
 }
 
+/* Muted status ink: the color carries meaning, the fill stays quiet. */
 .adm-badge.is-accent {
-  background: rgba(56, 189, 248, 0.14);
-  border-color: rgba(56, 189, 248, 0.28);
-  color: var(--adm-accent);
+  background: rgba(212, 175, 55, 0.08);
+  border-color: rgba(212, 175, 55, 0.3);
+  color: #d8c08c;
 }
 
 .adm-badge.is-good {
-  background: rgba(74, 222, 128, 0.12);
-  border-color: rgba(74, 222, 128, 0.28);
-  color: var(--adm-good);
+  background: rgba(160, 195, 172, 0.07);
+  border-color: rgba(160, 195, 172, 0.3);
+  color: #a9cdb6;
 }
 
 .adm-badge.is-warn {
-  background: rgba(251, 191, 36, 0.12);
-  border-color: rgba(251, 191, 36, 0.28);
-  color: var(--adm-warn);
+  background: rgba(214, 189, 143, 0.07);
+  border-color: rgba(214, 189, 143, 0.3);
+  color: #d6bd8f;
 }
 
 .adm-badge.is-bad {
-  background: rgba(248, 113, 113, 0.12);
-  border-color: rgba(248, 113, 113, 0.28);
-  color: var(--adm-bad);
+  background: rgba(217, 163, 166, 0.07);
+  border-color: rgba(217, 163, 166, 0.3);
+  color: #d9a3a6;
 }
 
 .adm-badge.is-muted {
@@ -1279,6 +1280,7 @@
 /* Switch */
 .adm-switch {
   display: flex;
+  width: 100%;
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
@@ -1325,7 +1327,9 @@
 }
 
 .adm-switch-text {
+  flex: 1;
   min-width: 0;
+  text-align: left;
 }
 
 .adm-switch-text b {
@@ -2625,5 +2629,357 @@
 
   .adm-table thead th {
     height: 38px;
+  }
+}
+
+/* Stay / refund money breakdown in the registration desk dialogs */
+.reg-money-breakdown {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  margin: 4px 0 8px;
+}
+.reg-money-breakdown > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: #94a3b8;
+}
+.reg-money-breakdown > div b {
+  color: #f8fafc;
+  font-variant-numeric: tabular-nums;
+}
+.reg-money-breakdown > div.is-total {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 14px;
+  font-weight: 600;
+}
+.reg-money-breakdown > div.is-total b {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+/* Corporate money dashboard + refund centre (registration desk) */
+.reg-money-card {
+  position: relative;
+  overflow: hidden;
+}
+.reg-money-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.reg-money-total {
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #f8fafc;
+  line-height: 1.1;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.reg-money-badges {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.reg-money-bar {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  margin: 14px 0 16px;
+  overflow: hidden;
+}
+.reg-money-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f5d061, #f59e0b);
+  transition: width 0.3s ease;
+}
+.reg-money-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.reg-money-grid > div {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.02);
+}
+.reg-money-grid > div > span {
+  display: block;
+  font-size: 11.5px;
+  color: #94a3b8;
+  margin-bottom: 4px;
+}
+.reg-money-grid > div > b {
+  font-size: 18px;
+  color: #f8fafc;
+  font-variant-numeric: tabular-nums;
+}
+.reg-money-grid > div > b small {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  margin-top: 2px;
+}
+.reg-money-grid > div > b small.ok {
+  color: #34d399;
+}
+.reg-money-grid > div > b small.warn {
+  color: #fbbf24;
+}
+.reg-money-grid > div.is-live {
+  border-color: rgba(245, 208, 97, 0.45);
+  background: rgba(245, 208, 97, 0.08);
+}
+.reg-money-grid > div.is-live > b {
+  color: #f5d061;
+}
+
+.reg-refund-amount {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  border: 1px solid rgba(245, 208, 97, 0.35);
+  background: rgba(245, 208, 97, 0.07);
+  margin: 6px 0 14px;
+}
+.reg-refund-amount > span {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+.reg-refund-amount > b {
+  font-size: 30px;
+  font-weight: 700;
+  color: #f5d061;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.reg-refund-amount > small {
+  font-size: 12px;
+  color: #94a3b8;
+}
+.reg-refund-timeline {
+  display: grid;
+  gap: 10px;
+  margin: 4px 0 14px;
+}
+.reg-refund-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  opacity: 0.5;
+}
+.reg-refund-step.is-done {
+  opacity: 1;
+}
+.reg-refund-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  margin-top: 3px;
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.04);
+}
+.reg-refund-step.is-done .reg-refund-dot {
+  background: #34d399;
+  box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.15);
+}
+.reg-refund-step b {
+  display: block;
+  font-size: 13.5px;
+  color: #f8fafc;
+}
+.reg-refund-step small {
+  font-size: 12px;
+  color: #94a3b8;
+}
+.reg-refund-meta {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #94a3b8;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.08);
+}
+
+.reg-quick-amounts {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: -4px 0 6px;
+}
+.reg-quick-chip {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e2e8f0;
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.reg-quick-chip:hover {
+  border-color: rgba(245, 208, 97, 0.5);
+  color: #f5d061;
+}
+
+@media (max-width: 720px) {
+  .reg-money-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .reg-money-total {
+    font-size: 28px;
+  }
+}
+
+/* Refund "for / why / status" clarity */
+.reg-refund-for {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  margin: 6px 0 12px;
+}
+.reg-refund-for > div > span,
+.reg-refund-why > span {
+  display: block;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+  margin-bottom: 3px;
+}
+.reg-refund-for > div > b,
+.reg-refund-why > b {
+  display: block;
+  font-size: 14px;
+  color: #f8fafc;
+}
+.reg-refund-for > div > small {
+  display: block;
+  font-size: 12px;
+  color: #94a3b8;
+}
+.reg-refund-status-text {
+  margin: 4px 0 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  color: #bae6fd;
+  font-size: 13px;
+  line-height: 1.5;
+}
+@media (max-width: 720px) {
+  .reg-refund-for {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Status chips + money note + refund history + preview */
+.reg-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e2e8f0;
+}
+.reg-chip.is-ok {
+  border-color: rgba(52, 211, 153, 0.4);
+  color: #6ee7b7;
+  background: rgba(52, 211, 153, 0.08);
+}
+.reg-chip.is-bad {
+  border-color: rgba(248, 113, 113, 0.4);
+  color: #fca5a5;
+  background: rgba(248, 113, 113, 0.08);
+}
+.reg-money-note {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: #94a3b8;
+}
+.reg-refund-preview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.02);
+}
+.reg-refund-preview > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+.reg-refund-preview > div > span {
+  color: #94a3b8;
+}
+.reg-refund-preview > div > b {
+  color: #f8fafc;
+  font-variant-numeric: tabular-nums;
+}
+.reg-refund-history {
+  margin: 6px 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.reg-refund-history-head,
+.reg-refund-history-row {
+  display: grid;
+  grid-template-columns: 1.4fr 0.8fr 1.4fr 0.8fr 1fr;
+  gap: 10px;
+  padding: 9px 12px;
+  align-items: center;
+  font-size: 12.5px;
+}
+.reg-refund-history-head {
+  background: rgba(255, 255, 255, 0.04);
+  color: #94a3b8;
+  font-weight: 600;
+}
+.reg-refund-history-row {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+}
+.reg-refund-history-row small {
+  display: block;
+  color: #64748b;
+  font-size: 11px;
+}
+@media (max-width: 720px) {
+  .reg-refund-preview {
+    grid-template-columns: 1fr;
+  }
+  .reg-refund-history-head,
+  .reg-refund-history-row {
+    grid-template-columns: 1fr 1fr;
   }
 }

@@ -39,6 +39,7 @@ import { gsap, useGSAP, ScrollTrigger, SplitText, MotionPathPlugin, useCardTilt,
 import { usePageMotion, buildPageMotion } from '../lib/motion/engine.jsx';
 
 import { useSite } from '../lib/site.jsx';
+import { useContent } from '../lib/content.js';
 import { date, dateRange, dateTime, dayLabel, money, time, weekday } from '../lib/format.js';
 import { eventListPricePaise } from '../lib/pricing.js';
 import {
@@ -63,7 +64,8 @@ import './HomePreview.css';
 import './TeamFrame.css';
 import HeroOdyssey from '../components/HeroOdyssey.jsx';
 import PageScene from '../components/PageScene.jsx';
-import NorthflankTopology from '../components/NorthflankTopology.jsx';
+import TableOfContents from '../components/TableOfContents.jsx';
+import IsometricTopology from '../components/IsometricTopology.jsx';
 import { PassTierCard } from '../components/PassTierCard.jsx';
 import { MascotEasterEggBubble, useMascotEasterEgg } from '../components/MascotEasterEgg.jsx';
 import { mascotSay } from '../components/mascot/mascotSay.js';
@@ -74,10 +76,10 @@ const TIER_SHORT_LABELS = {
   polytechnic: 'Polytechnic',
 };
 
-const LOGO = `${import.meta.env.BASE_URL}images/Parallax Brochure Design Assets/Parallax Design Utilities/logos/logo.webp`;
-const GLOBE = `${import.meta.env.BASE_URL}images/Parallax Brochure Design Assets/Parallax Design Utilities/modified assets/globe.svg`;
-const NSSCE = `${import.meta.env.BASE_URL}images/Parallax Brochure Design Assets/Parallax Design Utilities/logos/NSSCE-Palakkad-Logo.webp`;
-const ISTE = `${import.meta.env.BASE_URL}images/Parallax Brochure Design Assets/Parallax Design Utilities/logos/Iste_logo.png`;
+const LOGO = `${import.meta.env.BASE_URL}images/brand/logo.webp`;
+const GLOBE = `${import.meta.env.BASE_URL}images/brand/globe.svg`;
+const NSSCE = `${import.meta.env.BASE_URL}images/brand/nssce-logo.webp`;
+const ISTE = `${import.meta.env.BASE_URL}images/brand/iste-logo.png`;
 // Served straight from public/ so dev and production resolve the same vector.
 const PARALLAX_MARK = `${import.meta.env.BASE_URL}images/parallax-vector.svg`;
 const TEAM_PLACEHOLDER = `${import.meta.env.BASE_URL}images/team/placeholder.svg`;
@@ -119,6 +121,9 @@ const EVENT_SCENE_ART = `${import.meta.env.BASE_URL}images/event.png`;
 const BACKGROUND_ART = `${import.meta.env.BASE_URL}images/background.png`;
 const MASCOT_ART = `${import.meta.env.BASE_URL}images/mascot.png`;
 const CONTACT_MASCOT_ART = `${import.meta.env.BASE_URL}images/contact-mascot.png`;
+
+// Preview-card icons referenced by name in the editable content document.
+const PREVIEW_ICONS = { CalendarDays, Ticket, Gamepad2 };
 
 function CategoryIcon({ category, size = 30 }) {
   const cat = (category || '').toLowerCase();
@@ -242,6 +247,8 @@ function posterBackdrop(event) {
 
 export function EventCard({ event, index = 0 }) {
   const navigate = useNavigate();
+  const content = useContent();
+  const EVENT_FRAME = content.assets.eventFrame;
   const [bannerFailed, setBannerFailed] = useState(false);
   const isTeam = event.format === 'team';
   const accent = getEventAccent(event);
@@ -409,6 +416,8 @@ function PreviewCard({
   icon: Icon,
 }) {
   const cardRef = useRef(null);
+  const content = useContent();
+  const MAIN_FRAME = content.assets.mainFrame;
 
   useEffect(() => {
     const el = cardRef.current;
@@ -494,6 +503,10 @@ function HeroParallax({ edition, days }) {
   const stageRef = useRef(null);
   const videoRef = useRef(null);
   const scrollPromptRef = useRef(null);
+  const content = useContent();
+  const HERO_VIDEO = content.hero.videoUrl;
+  const HERO_POSTER = content.hero.posterUrl;
+  const HERO_POSTER_END = content.hero.posterEndUrl;
 
   // Pointer tilt through quickTo: one tween pair per axis, recreated never —
   // the old version spawned a gsap.to on every mousemove (tween churn).
@@ -645,7 +658,7 @@ function HeroParallax({ edition, days }) {
           <div className="lusion-mouse-indicator">
             <span className="lusion-mouse-dot" />
           </div>
-          <span className="lusion-cue-text">Scroll to explore</span>
+          <span className="lusion-cue-text">{content.hero.scrollCue}</span>
         </div>
       </div>
     </section>
@@ -743,6 +756,8 @@ const HOW_STEPS = [
 
 function HomeHowItWorks() {
   const ref = useRef(null);
+  const content = useContent();
+  const how = content.howItWorks;
 
   // TTM's data-scroll-inview: one-shot observer, -10% bottom margin.
   useEffect(() => {
@@ -768,14 +783,14 @@ function HomeHowItWorks() {
   }, []);
 
   return (
-    <section className="how-block" ref={ref} aria-label="How Parallax works">
+    <section className="how-block" ref={ref} aria-label={`How ${content.brand.name} works`}>
       <div className="how-inner">
         <div className="how-intro">
-          <div className="how-subtitle">This is how it works</div>
-          <h2 className="how-title">From signup to stage. In days.</h2>
+          <div className="how-subtitle">{how.subtitle}</div>
+          <h2 className="how-title">{how.title}</h2>
         </div>
         <div className="how-steps">
-          {HOW_STEPS.map((step) => (
+          {how.steps.map((step) => (
             <div className="how-step" key={step.n}>
               <span className={`how-number ${step.tone}`}>{step.n}</span>
               <div className="how-step-title">{step.title}</div>
@@ -784,8 +799,8 @@ function HomeHowItWorks() {
           ))}
         </div>
         <div className="how-actions">
-          <Link to="/pass" className="how-cta">
-            <span className="how-cta-label">Get your pass</span>
+          <Link to={how.ctaTo || '/pass'} className="how-cta">
+            <span className="how-cta-label">{how.ctaLabel}</span>
           </Link>
         </div>
       </div>
@@ -827,6 +842,8 @@ function HomeToolkit() {
   const blockRef = useRef(null);
   const pinRef = useRef(null);
   const decoRef = useRef(null);
+  const content = useContent();
+  const toolkit = content.toolkit;
 
   useEffect(() => {
     const block = blockRef.current;
@@ -999,7 +1016,7 @@ function HomeToolkit() {
   }, []);
 
   return (
-    <section className="toolkit-block" ref={blockRef} aria-label="Who Parallax is for">
+    <section className="toolkit-block" ref={blockRef} aria-label={`Who ${content.brand.name} is for`}>
       <div className="toolkit-pin" ref={pinRef}>
         {/* Their .decos layer: the 3D blob sits right of the words, floats on
             a loop, spins with scroll velocity, and its top tracks the lit
@@ -1008,15 +1025,15 @@ function HomeToolkit() {
           <div className="toolkit-deco" ref={decoRef}>
             <div className="toolkit-deco-reveal">
               <div className="toolkit-deco-float">
-                <img src={TOOLKIT_BLOB} alt="" width="462" height="472" loading="lazy" />
+                <img src={toolkit.blobUrl} alt="" width="462" height="472" loading="lazy" />
               </div>
             </div>
           </div>
         </div>
         <div className="toolkit-stage">
-          <div className="toolkit-label">This convention is for:</div>
+          <div className="toolkit-label">{toolkit.label}</div>
           <ul className="toolkit-words">
-            {TOOLKIT_WORDS.map((word) => (
+            {toolkit.words.map((word) => (
               <li key={word}>
                 <span>{word}</span>
               </li>
@@ -1075,16 +1092,18 @@ function useInviewOnce(ref, rootMargin = '0px 0px -10% 0px') {
 function HomeStory() {
   const ref = useRef(null);
   useInviewOnce(ref);
+  const content = useContent();
+  const story = content.story;
 
   return (
     <>
-      <section className="story-block" ref={ref} aria-label="What Parallax is about">
+      <section className="story-block" ref={ref} aria-label={`What ${content.brand.name} is about`}>
         <div className="story-inner">
-          <div className="story-subtitle">So what&rsquo;s Parallax about?</div>
+          <div className="story-subtitle">{story.subtitle}</div>
           <h2 className="story-title">
-            We{' '}
-            <span className="story-people" style={{ '--n': STORY_AVATARS.length }}>
-              {STORY_AVATARS.map((person, i) => (
+            {story.textBefore}{' '}
+            <span className="story-people" style={{ '--n': story.avatars.length }}>
+              {story.avatars.map((person, i) => (
                 <Link
                   to="/team"
                   className="story-person"
@@ -1092,12 +1111,12 @@ function HomeStory() {
                   key={person.name}
                   aria-label={person.name}
                 >
-                  <img src={`${import.meta.env.BASE_URL}${person.src}`} alt="" loading="lazy" />
+                  <img src={person.src} alt="" loading="lazy" />
                   <span className="story-name">{person.name}</span>
                 </Link>
               ))}
             </span>{' '}
-            are here to bring together ideas, talent, and ISTE chapters from across the state. This is Parallax 2027, the 25th ISTE State Convention.
+            {story.textAfter}
           </h2>
         </div>
       </section>
@@ -1108,25 +1127,20 @@ function HomeStory() {
             <span className="crew-rule" aria-hidden="true" />
             <span className="crew-cluster">
               <span className="crew-people" aria-hidden="true">
-                {CREW_AVATARS.map((person) => (
-                  <img
-                    key={person.name}
-                    src={`${import.meta.env.BASE_URL}${person.src}`}
-                    alt=""
-                    loading="lazy"
-                  />
+                {story.crewAvatars.map((person) => (
+                  <img key={person.name} src={person.src} alt="" loading="lazy" />
                 ))}
                 <span className="crew-badge">
                   <img
                     className="crew-badge-p"
-                    src={`${import.meta.env.BASE_URL}favicon-192x192.png`}
+                    src={content.brand.faviconUrl}
                     alt=""
                     loading="lazy"
                   />
                 </span>
               </span>
-              <span className="crew-label">Join</span>
-              <span className="crew-text">the Parallax crew</span>
+              <span className="crew-label">{story.crewLabel}</span>
+              <span className="crew-text">{story.crewText}</span>
             </span>
             <span className="crew-rule" aria-hidden="true" />
           </Link>
@@ -1138,6 +1152,8 @@ function HomeStory() {
 
 function PassHighlightSection({ policy }) {
   const { edition, slug } = useSite();
+  const content = useContent();
+  const PARALLAX_BG_VAULT = content.assets.bgVault;
   const tiers = useAsync(() => publicApi.registrationCategories(slug), [slug], {
     enabled: Boolean(slug),
   });
@@ -1219,6 +1235,13 @@ function PassHighlightSection({ policy }) {
 
 export function Home() {
   const { edition, policy, config } = useSite();
+  const content = useContent();
+  const SCENE_BG = content.assets.sceneBg;
+  const SCENE_MASCOT = content.assets.sceneMascot;
+  const ABOUT_ART = content.assets.aboutArt;
+  const PASS_CARD_ART = content.assets.passCardArt;
+  const EVENTS_ART = content.assets.eventsArt;
+  const PARALLAX_MARK = content.assets.mark;
   const heroStackRef = useRef(null);
   const odysseyRef = useRef(null);
   const slug = edition?.slug;
@@ -1325,8 +1348,8 @@ export function Home() {
         <div className="home-odyssey-panel" ref={odysseyRef}>
           <HeroOdyssey
             title={edition.name}
-            subtitle="ISTE state student convention"
-            description="One pass gets you into both days."
+            subtitle={content.hero.subtitle}
+            description={content.hero.description}
             facts={[
               `${days} days`,
               dateRange(edition.startsAt, edition.endsAt),
@@ -1369,40 +1392,28 @@ export function Home() {
           </header>
 
           <div className="px-grid" data-mo="stagger">
-            <PreviewCard
-              mascotTarget="home-edition"
-              mascotHover="New here? The About card is your best first click."
-              kicker="01 / The Edition"
-              title="About Parallax"
-              icon={CalendarDays}
-              copy={`${edition.name} is the ${edition.organizer || 'ISTE'} convention hosted at ${edition.host || 'NSSCE'}.`}
-              cta="Read more"
-              to="/about"
-              image={ABOUT_ART}
-            />
-            <PreviewCard
-              mascotTarget="home-pass"
-              mascotHover="One pass, both days, lunch sorted. Not a bad deal."
-              kicker="02 / The Pass"
-              title="Convention Pass"
-              icon={Ticket}
-              copy="Full access across both days with lunch and up to three included events."
-              cta="Get your pass"
-              to="/pass"
-              image={PASS_CARD_ART}
-            />
-            <PreviewCard
-              mascotTarget="home-events"
-              mascotHover="Hackathons, builds, sprints, go on, pick a fight."
-              kicker="03 / The Competitions"
-              title="Events"
-              icon={Gamepad2}
-              copy="Hackathons, hardware builds, design sprints and paper sessions."
-              meta={`${eventTotal ?? 0} events · ${categoryTotal ?? 0} categories`}
-              cta="See all events"
-              to="/events"
-              image={EVENTS_ART}
-            />
+            {content.previewCards.map((card, i) => {
+              const Icon = PREVIEW_ICONS[card.icon] || CalendarDays;
+              const meta =
+                card.meta === 'events'
+                  ? `${eventTotal ?? 0} events · ${categoryTotal ?? 0} categories`
+                  : card.meta;
+              return (
+                <PreviewCard
+                  key={card.to || i}
+                  mascotTarget={`home-card-${i}`}
+                  mascotHover={card.copy}
+                  kicker={card.kicker}
+                  title={card.title}
+                  icon={Icon}
+                  copy={card.copy}
+                  meta={meta}
+                  cta={card.cta}
+                  to={card.to}
+                  image={card.image}
+                />
+              );
+            })}
           </div>
         </div>
       </section>
@@ -1428,7 +1439,7 @@ export function Home() {
                   loading="lazy"
                   onError={(e) => {
                     e.currentTarget.onerror = null;
-                    e.currentTarget.src = ABOUT_VISUAL;
+                    e.currentTarget.src = content.assets.aboutArt;
                   }}
                 />
               ) : (
@@ -1523,7 +1534,7 @@ export function Home() {
                           loading="lazy"
                           onError={(e) => {
                             e.currentTarget.onerror = null;
-                            e.currentTarget.src = ABOUT_VISUAL;
+                            e.currentTarget.src = content.assets.aboutArt;
                           }}
                         />
                       ) : (
@@ -1980,6 +1991,10 @@ function useAboutMotion(rootRef, dataKey) {
 
 export function About() {
   const { edition, policy, slug } = useSite();
+  const content = useContent();
+  const BACKGROUND_ART = content.assets.backgroundArt;
+  const MASCOT_ART = content.assets.mascotArt;
+  const NSSCE = content.assets.nssce;
   const rootRef = useRef(null);
   // The manifesto pins only on desktop. Rebuilding on the breakpoint keeps the
   // pin (and its inline sizes) from surviving a window resize into mobile.
@@ -2420,6 +2435,9 @@ export function About() {
 
 export function EventsPage() {
   const { edition, slug } = useSite();
+  const content = useContent();
+  const ARENA_ART = content.assets.arenaArt;
+  const EVENT_SCENE_ART = content.assets.eventSceneArt;
   const [query, setQuery] = useState('');
   const debounced = useDebounced(query);
   const [category, setCategory] = useState('');
@@ -2612,6 +2630,10 @@ export function EventsPage() {
 
 export function EventDetail() {
   const { slug } = useSite();
+  const content = useContent();
+  const BACKGROUND_ART = content.assets.backgroundArt;
+  const MASCOT_ART = content.assets.mascotArt;
+  const PARALLAX_MARK = content.assets.mark;
   const { eventSlug } = useParams();
   const [bannerFailed, setBannerFailed] = useState(false);
   useEffect(() => {
@@ -2935,6 +2957,9 @@ export function EventDetail() {
 
 export function PassPage() {
   const { policy, slug } = useSite();
+  const content = useContent();
+  const BACKGROUND_ART = content.assets.backgroundArt;
+  const MASCOT_ART = content.assets.mascotArt;
   const navigate = useNavigate();
   const railRef = useRef(null);
   const tiers = useAsync(() => publicApi.registrationCategories(slug), [slug], {
@@ -3211,6 +3236,9 @@ export function PassPage() {
 
 export function SchedulePage() {
   const { slug } = useSite();
+  const content = useContent();
+  const BACKGROUND_ART = content.assets.backgroundArt;
+  const MASCOT_ART = content.assets.mascotArt;
   const schedule = useAsync(() => publicApi.schedule(slug), [slug], {
     enabled: Boolean(slug),
   });
@@ -3273,6 +3301,11 @@ export function SchedulePage() {
 
 export function VenuePage() {
   const { edition } = useSite();
+  const content = useContent();
+  const BACKGROUND_ART = content.assets.backgroundArt;
+  const MASCOT_ART = content.assets.mascotArt;
+  const VENUE_ADDRESS = content.venue.address;
+  const NSSCE = content.assets.nssce;
   const venueRef = useRef(null);
   usePageMotion(venueRef, 'venue');
 
@@ -3624,9 +3657,11 @@ export function VenuePage() {
 
 export function FAQPage() {
   const { policy, edition, slug } = useSite();
+  const content = useContent();
+  const BACKGROUND_ART = content.assets.backgroundArt;
+  const MASCOT_ART = content.assets.mascotArt;
   const faqRef = useRef(null);
   usePageMotion(faqRef, 'faq');
-  const [activeGroup, setActiveGroup] = useState('all');
   const [query, setQuery] = useState('');
   const mode = policy?.includedSelectionMode === 'exact' ? 'Exactly' : 'Up to';
   // Attendees pay their registration tier, not the policy's fallback price.
@@ -3649,61 +3684,83 @@ export function FAQPage() {
     {
       group: 'passes',
       q: 'Is a Convention Pass mandatory to participate?',
-      a: passPriceAnswer,
+      a: `Yes. Every participant needs their own pass in their registration category — ${
+        registrationTiers.length
+          ? registrationTiers.map((tier) => `${tier.name} at ${money(tier.feePaise)}`).join(', ')
+          : 'ISTE member, non-ISTE and polytechnic tiers'
+      }. One pass covers both convention days; event add-on fees never replace it.`,
     },
     {
       group: 'passes',
       q: 'What does the Convention Pass include?',
-      a: `Full convention floor access, lunch on ${(policy?.lunchIncludedDays || []).map(dayLabel).join(' and ') || 'both convention days'}, an included event allowance, and a single scannable Pass QR used for main gate entry, event check-ins, and lunch.`,
+      a: `Full convention-floor access for both days, lunch on ${(policy?.lunchIncludedDays || []).map(dayLabel).join(' and ') || 'both convention days'}, an included event allowance, and one scannable Pass QR used at the main gate, at event check-ins and for lunch.`,
     },
     {
       group: 'passes',
-      q: 'What happens after I pay for my pass?',
-      a: 'Your pass enters verification with the registration desk and your consolidated receipt is immediately available in the portal. Applicable Razorpay or platform fees may apply where configured by the edition policy. Your single Pass QR is used for gate entry, registered events, and lunch.',
+      q: 'What happens after I pay?',
+      a: 'Your consolidated receipt is available in the portal immediately, and your registration moves to the verification desk. The gate QR becomes valid once the desk approves your documents. Platform and gateway charges, where they apply, are itemised on the receipt.',
+    },
+    {
+      group: 'passes',
+      q: 'What fees are added at checkout?',
+      a: (() => {
+        const bps = Number(policy?.platformFeeBps || 0);
+        const exempt = Number(policy?.platformFeeExemptUnderPaise || 0);
+        const pct = `${(bps / 100).toFixed(bps % 100 ? 2 : 0)}%`;
+        const feeLine =
+          bps > 0
+            ? `A ${pct} platform fee is added at checkout${exempt > 0 ? ` unless the subtotal is below ${money(exempt)}` : ''}.`
+            : 'The convention does not add a platform fee at checkout today.';
+        const gst = String(policy?.gstNote || '').trim().replace(/\.$/, '');
+        return `${feeLine} Razorpay and your bank may apply their own gateway charges depending on the payment method.${gst ? ` ${gst}.` : ''}`;
+      })(),
     },
     {
       group: 'support',
-      q: 'How does document verification and the 24-hour resubmission window work?',
-      a: 'Upload your college ID card and passport photo (or a public Google Drive link when enabled by the organisers) during registration. All passes are subject to verification by the registration desk. If the desk requests corrected documents, you have 24 hours to resubmit; failing to submit within 24 hours may result in pass revocation and release of event seats and team placements in accordance with convention policy. Even if a pass is rejected or revoked, your payment receipt remains available.',
+      q: 'Which documents do I need, and how does the 24-hour window work?',
+      a: 'Upload a college ID card and a recent passport photo; the ISTE tier also needs a valid ISTE membership card. Every pass is verified by the registration desk. If a document is unreadable or does not match, the desk opens a 24-hour window for corrections. If nothing arrives in that window, the pass can be revoked, event seats and team placements are released, and paid events are refunded. Your receipt stays available either way.',
     },
     {
       group: 'events',
       q: 'How does the included event allowance work?',
       a: (() => {
         const cnt = policy?.includedEventCount ?? 3;
-        const countText = cnt < 0 ? 'unlimited eligible events' : `${mode.toLowerCase()} ${cnt} eligible events`;
-        return policy?.includedValueCapPaise != null
-          ? `Your pass covers ${countText} within a strict base-value cap of ${money(policy.includedValueCapPaise)}. Only events that fit completely within your remaining count and value limit are covered at ₹0; any additional event is billed at its full discounted add-on fee (no partial difference payment).`
-          : `Your pass covers ${countText} with no base-value cap. Any additional event is billed at its full discounted add-on fee.`;
+        const countText =
+          cnt < 0
+            ? 'unlimited eligible events'
+            : `${mode.toLowerCase()} ${cnt} eligible event${cnt === 1 ? '' : 's'}`;
+        const capText =
+          policy?.includedValueCapPaise != null
+            ? ` within a base-value cap of ${money(policy.includedValueCapPaise)}`
+            : ' with no base-value cap';
+        return `Your pass covers ${countText}${capText}. Seats outside the allowance are billed at the event's add-on price; there is no partial difference payment.`;
       })(),
     },
     {
       group: 'events',
       q: 'Can I change my event selections later, and how do seat holds work?',
-      a: `You can update your selections until ${date(policy?.selectionChangeDeadline)}, after which selections lock. During online checkout, seats are temporarily reserved while payment is in progress and are released immediately if payment is cancelled, closed, or fails.`,
+      a: policy?.selectionChangeDeadline
+        ? `You can update your selections until ${date(policy.selectionChangeDeadline)}, after which they lock. While online checkout is open, your seats are reserved and are released immediately if payment is cancelled, closed or fails.`
+        : 'Selections can be updated until the organisers lock them. While online checkout is open, your seats are reserved and are released immediately if payment is cancelled, closed or fails.',
     },
     {
       group: 'events',
-      q: 'How do team events and team leadership handover work?',
-      a: `${
-        policy?.teamMembersRequirePass
-          ? 'Every team member must hold an active pass and register for the event before creating or joining a team with an invite code.'
-          : 'Team entry is open to registered participants for that event.'
-      } If a team leader cancels their registration or is removed, leadership is automatically transferred to the earliest remaining member on the roster.`,
+      q: 'How do team events and leadership handover work?',
+      a: `${policy?.teamMembersRequirePass ? 'Every team member must hold an active pass and register for the event before creating or joining a team.' : 'Team entry is open to registered participants for that event.'} Each member books and pays for their own seat, so there is no leader-pays option. If the leader leaves, cancels or is removed, leadership passes automatically to the earliest remaining member, and the team disbands only when no members remain.`,
     },
     {
       group: 'support',
-      q: 'How do event cancellations and refunds work?',
-      a: 'Cancellations before the cutoff release your seat immediately. For eligible paid events, a refund request is queued for finance-desk confirmation, and you can track its live status (Requested, Processing, or Refunded) directly in your portal.',
+      q: 'How do cancellations and refunds work?',
+      a: 'Cancellation is a request, not an instant exit: your seat stays active until the desk approves it. Requests cannot be opened within 24 hours of the event start, and the organisers can disable cancellation for an event. Approved refunds are queued for the finance desk and reach the original payment method in 5–7 working days. The live status — requested, processing or refunded — is shown in your portal.',
     },
     {
       group: 'support',
-      q: 'Where can I view my complete bill or contact support?',
-      a: `View or print your consolidated bill anytime from "My Pass & Ticket" or "View complete receipt" in "My Events & Bills". For assistance, email ${edition?.contactEmail || 'iste@nssce.ac.in'}${
+      q: 'Where can I view my bill or contact support?',
+      a: `View or print your consolidated receipt from "My Pass & Ticket" or "View complete receipt" in "My Events & Bills". For help, email ${edition?.contactEmail || 'iste@nssce.ac.in'}${
         edition?.helpdeskPhone && !/00000/.test(edition.helpdeskPhone)
           ? `, call or WhatsApp ${edition.helpdeskPhone},`
           : ''
-      } or visit the Main Auditorium desk at NSS College of Engineering.`,
+      } or visit the registration desk at the Main Auditorium, NSS College of Engineering.`,
     },
   ];
 
@@ -3715,18 +3772,33 @@ export function FAQPage() {
   ];
 
   const needle = query.trim().toLowerCase();
-  const visibleRows = rows.filter((item) => {
-    const groupOk = activeGroup === 'all' || item.group === activeGroup;
-    const queryOk =
-      !needle || item.q.toLowerCase().includes(needle) || item.a.toLowerCase().includes(needle);
-    return groupOk && queryOk;
-  });
+  const visibleRows = rows.filter(
+    (item) =>
+      !needle ||
+      item.q.toLowerCase().includes(needle) ||
+      item.a.toLowerCase().includes(needle),
+  );
+
+  const faqSections = groups
+    .filter((group) => group.id !== 'all')
+    .map((group) => ({
+      ...group,
+      id: `faq-${group.id}`,
+      items: visibleRows.filter((row) => row.group === group.id),
+    }))
+    .filter((section) => section.items.length);
+
+  const faqToc = faqSections.map((section, index) => ({
+    id: section.id,
+    label: section.label,
+    num: String(index + 1).padStart(2, '0'),
+  }));
 
   useGSAP(
     () => {
       const root = faqRef.current;
       if (!root || prefersReducedMotion()) return;
-      const items = gsap.utils.toArray('.px-faq2-item', root);
+      const items = gsap.utils.toArray('.px-manual-item', root);
       if (!items.length) return;
       gsap.fromTo(
         items,
@@ -3734,7 +3806,77 @@ export function FAQPage() {
         { y: 0, autoAlpha: 1, duration: 0.45, stagger: 0.04, ease: 'px-out', overwrite: 'auto' },
       );
     },
-    { scope: faqRef, dependencies: [activeGroup, needle] },
+    { scope: faqRef, dependencies: [needle] },
+  );
+
+  const renderFaqItem = (item, idx) => (
+    <details
+      className="px-manual-item"
+      key={item.q}
+      name="px-faq"
+      onClick={(event) => {
+        event.preventDefault();
+        const row = event.currentTarget;
+        const chevron = row.querySelector('.px-faq2-chev');
+        const answer = row.querySelector('.px-faq2-answer');
+        if (!chevron || !answer) return;
+
+        gsap.to(chevron, {
+          rotate: row.open ? 0 : 135,
+          duration: 0.5,
+          ease: 'power3.out',
+          transformOrigin: '50% 50%',
+          overwrite: 'auto',
+        });
+
+        if (row.open) {
+          gsap.set(answer, { overflow: 'hidden' });
+          gsap.to(answer, {
+            height: 0,
+            paddingBottom: 0,
+            opacity: 0,
+            duration: 0.35,
+            ease: 'power2.in',
+            overwrite: 'auto',
+            onComplete: () => {
+              row.open = false;
+              gsap.set(answer, { clearProps: 'all' });
+            },
+          });
+        } else {
+          row.open = true;
+          gsap.set(answer, { overflow: 'hidden' });
+          gsap.from(answer, {
+            height: 0,
+            paddingBottom: 0,
+            opacity: 0,
+            duration: 0.45,
+            ease: 'power3.out',
+            clearProps: 'all',
+          });
+        }
+      }}
+    >
+      <summary className="px-manual-summary">
+        <span className="px-manual-num" aria-hidden="true">
+          {String(idx + 1).padStart(2, '0')}
+        </span>
+        <span className="px-manual-q">{item.q}</span>
+        <svg className="px-faq2-chev" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M5 9.5 12 16.5 19 9.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </summary>
+      <div className="px-faq2-answer">
+        <p>{item.a}</p>
+      </div>
+    </details>
   );
 
   return (
@@ -3754,152 +3896,84 @@ export function FAQPage() {
       </PageScene>
 
       <section
-        className="px-faq-band px-faq2"
+        className="px-faq-band px-manual"
         aria-label="Frequently asked questions"
         onPointerEnter={() => mascotSay('Plan it yourself, everything you need is right here.')}
       >
-        <div className="px-about-container">
-          <div className="px-faq2-head">
-            <div className="px-faq2-head-copy">
-              <span className="px-about-acid-tag">BEFORE YOU ASK</span>
-              <h2>
-                Clear answers.
-                <br />
-                <em>No fine print.</em>
-              </h2>
+        <div className="px-manual-container">
+          <header className="px-manual-hero">
+            <span className="px-about-acid-tag">BEFORE YOU ASK</span>
+            <h2>
+              Clear answers.
+              <br />
+              <em>No fine print.</em>
+            </h2>
+            <p>
+              Everything about passes, events, verification and refunds, written the way the
+              registration desk would explain it.
+            </p>
+          </header>
+
+          <dl className="px-manual-facts">
+            <div>
+              <dt>Questions</dt>
+              <dd>{rows.length}</dd>
             </div>
-
-            <div className="px-faq2-meta">
-              <span>
-                <small>Questions</small>
-                <b>{rows.length}</b>
-              </span>
-              <span>
-                <small>Topics</small>
-                <b>{groups.length - 1}</b>
-              </span>
-              <span>
-                <small>Starting pass</small>
-                <b>{cheapestTier ? money(cheapestTier.feePaise) : 'See tiers'}</b>
-              </span>
-              <span>
-                <small>Answers in</small>
-                <b>One place</b>
-              </span>
+            <div>
+              <dt>Topics</dt>
+              <dd>{groups.length - 1}</dd>
             </div>
-          </div>
-
-          <div className="px-faq2-controls">
-            <div className="contact-topic-chips" role="tablist" aria-label="FAQ topics">
-              {groups.map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeGroup === g.id}
-                  className={`px-contact-chip${activeGroup === g.id ? ' is-active' : ''}`}
-                  onClick={() => setActiveGroup(g.id)}
-                  onPointerEnter={() => mascotSay(`Browsing ${g.label}? Solid place to start.`)}
-                >
-                  {g.label}
-                </button>
-              ))}
+            <div>
+              <dt>Starting pass</dt>
+              <dd>{cheapestTier ? money(cheapestTier.feePaise) : 'See tiers'}</dd>
             </div>
+            <div>
+              <dt>Answers in</dt>
+              <dd>One place</dd>
+            </div>
+          </dl>
 
-            <input
-              type="search"
-              className="px-contact-input px-faq-search"
-              placeholder="Filter questions (lunch, refund, team, ID)..."
-              aria-label="Filter FAQ questions"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onFocus={() => mascotSay('Type a keyword, I will help you dig.')}
-            />
-          </div>
+          <div className="px-manual-layout">
+            <TableOfContents items={faqToc} title="On this page" />
 
-          <div className="px-faq2-list">
-            {visibleRows.length ? (
-              visibleRows.map((item, idx) => (
-                <details
-                  className="px-faq2-item"
-                  key={item.q}
-                  name="px-faq"
-                  onClick={(event) => {
-                    // Take over the native toggle so open AND close are both
-                    // animated: the answer grows/collapses via its real height
-                    // while the chevron turns. preventDefault stops the
-                    // browser's instant snap.
-                    event.preventDefault();
-                    const row = event.currentTarget;
-                    const chevron = row.querySelector('.px-faq2-chev');
-                    const answer = row.querySelector('.px-faq2-answer');
-                    if (!chevron || !answer) return;
-
-                    gsap.to(chevron, {
-                      rotate: row.open ? 0 : 135,
-                      duration: 0.5,
-                      ease: 'power3.out',
-                      transformOrigin: '50% 50%',
-                      overwrite: 'auto',
-                    });
-
-                    if (row.open) {
-                      gsap.set(answer, { overflow: 'hidden' });
-                      gsap.to(answer, {
-                        height: 0,
-                        paddingBottom: 0,
-                        opacity: 0,
-                        duration: 0.35,
-                        ease: 'power2.in',
-                        overwrite: 'auto',
-                        onComplete: () => {
-                          row.open = false;
-                          gsap.set(answer, { clearProps: 'all' });
-                        },
-                      });
-                    } else {
-                      row.open = true;
-                      gsap.set(answer, { overflow: 'hidden' });
-                      gsap.from(answer, {
-                        height: 0,
-                        paddingBottom: 0,
-                        opacity: 0,
-                        duration: 0.45,
-                        ease: 'power3.out',
-                        clearProps: 'all',
-                      });
-                    }
-                  }}
-                >
-                  <summary className="px-faq2-summary">
-                    <span className="px-faq2-num" aria-hidden="true">
-                      {String(idx + 1).padStart(2, '0')}
-                    </span>
-                    <span className="px-faq2-q">{item.q}</span>
-                    <span className="px-faq2-tag">
-                      {groups.find((g) => g.id === item.group)?.label || 'General'}
-                    </span>
-                    <svg className="px-faq2-chev" viewBox="0 0 24 24" aria-hidden="true">
-                      <path
-                        d="M5 9.5 12 16.5 19 9.5"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </summary>
-                  <div className="px-faq2-answer">
-                    <p>{item.a}</p>
-                  </div>
-                </details>
-              ))
-            ) : (
-              <div className="px-faq-empty">
-                <p>No matching questions found for "{query}".</p>
+            <div className="px-manual-content">
+              <div className="px-manual-toolbar">
+                <input
+                  type="search"
+                  className="px-manual-search"
+                  placeholder="Filter questions (lunch, refund, team, ID)…"
+                  aria-label="Filter FAQ questions"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  onFocus={() => mascotSay('Type a keyword, I will help you dig.')}
+                />
               </div>
-            )}
+
+              {faqSections.map((section) => (
+                <section
+                  key={section.id}
+                  id={section.id}
+                  className="px-manual-section"
+                  aria-labelledby={`${section.id}-title`}
+                >
+                  <header className="px-manual-section-head">
+                    <span className="px-manual-kicker" id={`${section.id}-title`}>
+                      {section.label}
+                    </span>
+                    <span className="px-manual-count">
+                      {section.items.length} question{section.items.length === 1 ? '' : 's'}
+                    </span>
+                  </header>
+                  {section.items.map((item, idx) => renderFaqItem(item, idx))}
+                </section>
+              ))}
+
+              {!faqSections.length ? (
+                <div className="px-manual-empty">
+                  <p>No matching questions found for “{query}”.</p>
+                </div>
+              ) : null}
+            </div>
           </div>
         </div>
       </section>
@@ -3939,12 +4013,12 @@ const TEAM_GROUPS = [
       {
         name: 'Dr. Sudeep U',
         role: 'Faculty Chairperson',
-        image: 'faculty-chairperson.jpg',
+        image: 'sandeep.jpg',
       },
       {
         name: 'Dr. Praseeda K I',
         role: 'Faculty Secretary',
-        image: 'faculty-secretary.jpg',
+        image: 'prasseda.jpg',
       },
     ],
   },
@@ -4032,7 +4106,7 @@ const TEAM_GROUPS = [
       {
         name: 'Sreenath K',
         role: 'Technical Coordinator',
-        image: 'technical-coordinator.jpg',
+        image: 'sreenath.jpg',
       },
     ],
   },
@@ -4154,6 +4228,10 @@ function TeamMemberCard({ member }) {
 }
 
 export function TeamPage() {
+  const content = useContent();
+  const BACKGROUND_ART = content.assets.backgroundArt;
+  const MASCOT_ART = content.assets.mascotArt;
+  const MAIN_FRAME = content.assets.mainFrame;
   const teamRef = useRef(null);
   const teamMarquee = [...new Set(TEAM_GROUPS.flatMap((g) => g.members.map((m) => m.name)))];
   usePageMotion(teamRef, 'team');
@@ -4225,6 +4303,12 @@ export function TeamPage() {
 
 export function ContactPage() {
   const { edition } = useSite();
+  const content = useContent();
+  const BACKGROUND_ART = content.assets.backgroundArt;
+  const CONTACT_MASCOT_ART = content.assets.contactMascotArt;
+  const PARALLAX_MARK = content.assets.mark;
+  const ISTE = content.assets.iste;
+  const NSSCE = content.assets.nssce;
   const contactRef = useRef(null);
   usePageMotion(contactRef, 'contact');
   const email = edition?.contactEmail || 'iste@nssce.ac.in';
@@ -4664,7 +4748,7 @@ export function ContactPage() {
       {/* Band 3: The desk network — doubles as the submission progress:
           submitting the form routes the packet across these nodes. */}
       <div id="nf-route-stage">
-        <NorthflankTopology mode="contact" externalTopic={topic} routeState={routeState} />
+        <IsometricTopology mode="contact" externalTopic={topic} routeState={routeState} />
       </div>
 
       {/* Band 4: Hairline FAQ handoff */}
@@ -4697,6 +4781,10 @@ export function ContactPage() {
 
 export function Footer() {
   const { edition } = useSite();
+  const content = useContent();
+  const PARALLAX_MARK = content.assets.mark;
+  const ISTE = content.assets.iste;
+  const NSSCE = content.assets.nssce;
   const [openSection, setOpenSection] = useState('learn');
   const email = edition?.contactEmail || 'iste@nssce.ac.in';
   const hostShort = (edition?.host || 'NSS College of Engineering').split(',')[0];

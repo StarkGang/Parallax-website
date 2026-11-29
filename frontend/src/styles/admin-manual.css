@@ -1,0 +1,411 @@
+/* ==========================================================================
+   Admin → Instructions
+   Built entirely from the console's primitives (.adm-card, .adm-stat,
+   .adm-table, .adm-alert, .search-field). This file adds only the tab strip,
+   the compact lifecycle rail and the workflow accordion.
+   ========================================================================== */
+
+/* ---- toolbar: section tabs + search ------------------------------------ */
+.manual-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.manual-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  width: fit-content;
+  border: 1px solid var(--adm-border);
+  border-radius: 8px;
+  background: var(--adm-card);
+}
+
+.manual-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--adm-fg-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.manual-tab:hover {
+  color: var(--adm-fg);
+  background: var(--adm-muted);
+}
+
+.manual-tab[aria-selected='true'] {
+  color: var(--adm-fg);
+  background: var(--adm-muted);
+  box-shadow: inset 0 0 0 1px var(--adm-border);
+}
+
+.manual-tab-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--adm-fg-dim);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.manual-search {
+  min-width: 220px;
+  max-width: 320px;
+  flex: 1 1 220px;
+}
+
+/* ---- panels ------------------------------------------------------------- */
+.manual-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  animation: manual-in 0.18s ease-out;
+}
+
+@keyframes manual-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.manual-panel-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.manual-panel-head p {
+  margin: 3px 0 0;
+  max-width: 82ch;
+  color: var(--adm-fg-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.manual-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.manual-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.manual-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---- numbered steps (rules + workflow detail) --------------------------- */
+.manual-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: manual-step;
+  display: grid;
+  gap: 9px;
+}
+
+.manual-steps li {
+  counter-increment: manual-step;
+  position: relative;
+  padding-left: 28px;
+  color: var(--adm-fg-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.manual-steps li b {
+  color: var(--adm-fg);
+  font-weight: 500;
+}
+
+.manual-steps li::before {
+  content: counter(manual-step);
+  position: absolute;
+  left: 0;
+  top: 1px;
+  width: 18px;
+  color: var(--adm-fg-dim);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* ---- lifecycle rail ---------------------------------------------------- */
+.manual-flow {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.manual-flow-item {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--adm-border);
+}
+
+.manual-flow-item:first-child {
+  padding-top: 2px;
+  border-top: 0;
+}
+
+.manual-flow-index {
+  padding-top: 1px;
+  color: var(--adm-fg-dim);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.manual-flow-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.manual-flow-line b {
+  color: var(--adm-fg);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.manual-flow-owner {
+  color: var(--adm-fg-dim);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.manual-flow-item p {
+  margin: 2px 0 0;
+  color: var(--adm-fg-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ---- workflow accordion ------------------------------------------------ */
+.manual-workflows {
+  display: grid;
+  gap: 10px;
+}
+
+.manual-wf {
+  overflow: hidden;
+}
+
+.manual-wf-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 16px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.manual-wf-head:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.manual-wf-head:focus-visible {
+  outline: 2px solid var(--adm-accent);
+  outline-offset: -2px;
+}
+
+.manual-wf-index {
+  padding-top: 2px;
+  color: var(--adm-fg-dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.manual-wf-text {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.manual-wf-text b {
+  color: var(--adm-fg);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.manual-wf-text > span {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--adm-fg-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.manual-chev {
+  flex: none;
+  margin-top: 2px;
+  color: var(--adm-fg-dim);
+  transition: transform 0.18s ease;
+}
+
+.manual-wf.is-open .manual-chev {
+  transform: rotate(180deg);
+}
+
+.manual-acc {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.22s ease;
+}
+
+.manual-acc.is-open {
+  grid-template-rows: 1fr;
+}
+
+.manual-acc-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.manual-wf-body {
+  display: grid;
+  gap: 12px;
+  padding: 0 16px 16px 16px;
+}
+
+.manual-wf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---- inline lists and links inside tables ------------------------------- */
+.manual-list {
+  margin: 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 4px;
+  color: var(--adm-fg-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.manual-links {
+  display: grid;
+  gap: 3px;
+}
+
+.manual-links a,
+.manual-open {
+  width: fit-content;
+  color: var(--adm-accent);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.manual-links a:hover,
+.manual-open:hover {
+  text-decoration: underline;
+}
+
+.manual-open {
+  display: inline-block;
+  margin-top: 6px;
+}
+
+.manual-panel .adm-table tbody td {
+  vertical-align: top;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.manual-panel .adm-table tbody td:first-child {
+  min-width: 200px;
+}
+
+.manual-foot {
+  margin: 4px 0 8px;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.manual-foot code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--adm-muted);
+  font-size: 11px;
+}
+
+/* ---- responsive -------------------------------------------------------- */
+@media (max-width: 980px) {
+  .manual-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .manual-toolbar {
+    align-items: stretch;
+  }
+
+  .manual-tabs {
+    width: 100%;
+  }
+
+  .manual-search {
+    max-width: none;
+  }
+
+  .manual-panel .adm-table tbody td:first-child {
+    min-width: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .manual-panel {
+    animation: none;
+  }
+
+  .manual-acc,
+  .manual-chev,
+  .manual-tab {
+    transition: none;
+  }
+}

@@ -1608,28 +1608,25 @@ section[id],
 }
 
 /* ------------------------------------------------------------------ */
-/* Payment progress: clean, understated fintech workflow               */
+/* Payment progress: vertical stage rail, one hairline, no badge soup  */
 /* ------------------------------------------------------------------ */
 
 .is-spinning {
   animation: spin 0.9s linear infinite;
 }
 
-.pay-progress-overlay,
-.pay-progress {
+.pay-progress-overlay {
   position: fixed;
   inset: 0;
-  width: 100vw;
-  height: 100vh;
   z-index: 1000000;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
   box-sizing: border-box;
-  background: rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(4, 6, 10, 0.78);
+  backdrop-filter: blur(10px) saturate(1.1);
+  -webkit-backdrop-filter: blur(10px) saturate(1.1);
   animation: payModalFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
@@ -1638,269 +1635,276 @@ section[id],
   to { opacity: 1; }
 }
 
-.pay-progress-dialog,
-.pay-progress-card {
+.pay-progress-dialog {
   position: relative;
-  width: min(392px, calc(100vw - 32px));
-  margin: auto;
-  padding: 28px 24px 22px;
-  text-align: center;
-  color: #f1f5f9;
   box-sizing: border-box;
-  background: linear-gradient(165deg, rgba(16, 20, 32, 0.98), rgba(8, 11, 18, 0.99));
-  border: 1px solid rgba(212, 175, 55, 0.24);
-  border-radius: 16px;
+  width: min(408px, calc(100vw - 32px));
+  margin: auto;
+  padding: 22px 22px 18px;
+  text-align: left;
+  color: #f4f4f5;
+  background: #0d0f14;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 2px solid rgba(212, 175, 55, 0.55);
+  border-radius: 14px;
   box-shadow:
-    0 24px 48px -12px rgba(0, 0, 0, 0.78),
-    0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+    0 32px 64px -28px rgba(0, 0, 0, 0.95),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
   animation: payDialogScale 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+.pay-progress-dialog.is-success {
+  border-top-color: rgba(127, 191, 154, 0.6);
+}
+
 @keyframes payDialogScale {
-  from { transform: scale(0.96); opacity: 0; }
+  from { transform: scale(0.97); opacity: 0; }
   to { transform: scale(1); opacity: 1; }
 }
 
-.pay-progress-dialog.is-success,
-.pay-progress-card.is-success {
-  border-color: rgba(34, 197, 94, 0.42);
+/* ---- head ------------------------------------------------------------ */
+.pay-progress-head {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  gap: 13px;
+  align-items: start;
 }
 
-.pay-progress-icon-cell,
-.pay-progress-icon-wrap {
-  display: flex;
-  justify-content: center;
-  margin-bottom: 16px;
-}
-
-.pay-icon-spinner,
-.pay-icon-active {
+.pay-progress-head-icon {
   display: grid;
   place-items: center;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  color: #f5d061;
-  background: radial-gradient(circle, rgba(212, 175, 55, 0.14), rgba(212, 175, 55, 0.03));
-  border: 1px solid rgba(212, 175, 55, 0.35);
-}
-
-.pay-icon-success {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  color: #22c55e;
-  background: rgba(34, 197, 94, 0.12);
-  border: 1px solid rgba(34, 197, 94, 0.35);
-}
-
-.pay-spin {
-  animation: paySpin 1s linear infinite;
-}
-
-@keyframes paySpin {
-  to { transform: rotate(360deg); }
-}
-
-.pay-progress-headline,
-.pay-progress-title {
-  margin: 0 0 6px;
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: #f8fafc;
-}
-
-.pay-progress-subline,
-.pay-progress-detail {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: #94a3b8;
-}
-
-.pay-progress-badge,
-.pay-progress-amount-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 14px;
-  padding: 6px 14px;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid rgba(212, 175, 55, 0.28);
   background: rgba(212, 175, 55, 0.06);
-  border: 1px solid rgba(212, 175, 55, 0.24);
-  border-radius: 999px;
+  color: #e0c98c;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
-.pay-badge-label,
-.pay-progress-amount-tag {
-  font-size: 10.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+.pay-progress-head.is-success .pay-progress-head-icon {
+  border-color: rgba(127, 191, 154, 0.32);
+  background: rgba(127, 191, 154, 0.08);
+  color: #a9cdb6;
+}
+
+.pay-progress-copy { min-width: 0; }
+
+.pay-progress-headline {
+  margin: 1px 0 4px;
+  font-size: 16.5px;
   font-weight: 600;
-  color: #94a3b8;
-}
-
-.pay-badge-value,
-.pay-progress-amount-value {
-  font-size: 14.5px;
-  font-weight: 700;
-  color: #f5d061;
   letter-spacing: -0.01em;
+  color: #f4f4f5;
 }
 
-.pay-progress-diamond-rule {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 18px 0 14px;
-}
-
-.pay-diamond-line {
-  flex: 1;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(212, 175, 55, 0.45), transparent);
-}
-
-.pay-diamond-svg {
-  flex: 0 0 auto;
-  filter: drop-shadow(0 0 6px rgba(212, 175, 55, 0.35));
-}
-
-.pay-progress-stepper,
-.pay-progress-steps {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.pay-progress-subline {
   margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgba(244, 244, 245, 0.5);
+}
+
+/* ---- amount ---------------------------------------------------------- */
+.pay-progress-amount {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 18px;
+  padding: 10px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.pay-progress-amount span {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(244, 244, 245, 0.38);
+}
+
+.pay-progress-amount b {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  color: #f4f4f5;
+}
+
+/* ---- vertical rail --------------------------------------------------- */
+.pay-track {
+  --fill: 0;
+  --start: 0;
+  position: relative;
+  margin: 18px 0 0;
   padding: 0;
   list-style: none;
-  text-align: left;
 }
 
-.pay-progress-stepper::before {
+.pay-track::before,
+.pay-track::after {
   content: '';
   position: absolute;
-  left: 19px;
-  top: 18px;
-  bottom: 18px;
+  top: 14px;
+  left: 8.5px;
   width: 1px;
-  background: linear-gradient(180deg, rgba(212, 175, 55, 0.4), rgba(148, 163, 184, 0.16));
   pointer-events: none;
 }
 
-.pay-step-row,
-.pay-step-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  transition: background 0.15s ease, border-color 0.15s ease;
+.pay-track::before {
+  height: calc(100% - 52px);
+  background: rgba(255, 255, 255, 0.1);
 }
 
-.pay-step-row.is-active,
-.pay-step-item.is-active {
-  background: rgba(212, 175, 55, 0.07);
-  border-color: rgba(212, 175, 55, 0.24);
+/* The gold fill stops exactly on the active node, never between stages. */
+.pay-track::after {
+  height: calc((100% - 52px) * var(--fill));
+  background: linear-gradient(180deg, rgba(201, 168, 106, 0.5), #e8cf95);
 }
 
-.pay-step-badge,
-.pay-step-dot {
+.pay-track__runner {
+  position: absolute;
+  left: 8.5px;
+  top: calc(14px + (100% - 52px) * var(--start));
+  width: 1px;
+  height: calc((100% - 52px) / 2);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* A short gold pulse travels down the segment that is still being worked on. */
+.pay-track__runner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(232, 207, 149, 0.9) 50%,
+    transparent 100%
+  );
+  animation: payRunner 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes payRunner {
+  0% { transform: translateY(-100%); opacity: 0; }
+  18% { opacity: 1; }
+  82% { opacity: 1; }
+  100% { transform: translateY(100%); opacity: 0; }
+}
+
+.pay-track__step {
   position: relative;
-  z-index: 1;
   display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: 20px;
-  height: 20px;
-  font-size: 10.5px;
-  font-weight: 700;
-  border-radius: 4px;
+  grid-template-columns: 18px minmax(0, 1fr) 14px;
+  column-gap: 12px;
+  align-items: start;
+  box-sizing: border-box;
+  min-height: 52px;
+  padding: 9px 0;
+}
+
+.pay-track__node {
+  width: 10px;
+  height: 10px;
+  margin: 0 0 0 4px;
+  border-radius: 1px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: #0d1015;
   transform: rotate(45deg);
 }
 
-.pay-step-badge > *,
-.pay-step-dot > * {
-  transform: rotate(-45deg);
+.pay-track__step.is-done .pay-track__node {
+  border-color: rgba(24, 18, 6, 0.6);
+  background: linear-gradient(135deg, #efdca6, #b8903f);
 }
 
-.pay-step-row.is-pending .pay-step-badge,
-.pay-step-item.is-pending .pay-step-dot {
-  color: #64748b;
-  background: #0b0f1a;
-  border: 1px solid rgba(148, 163, 184, 0.25);
+.pay-track__step.is-active .pay-track__node {
+  border-color: rgba(24, 18, 6, 0.6);
+  background: linear-gradient(135deg, #f3e3b4, #c39a45);
+  animation: payNodeRing 2.4s ease-in-out infinite;
 }
 
-.pay-step-row.is-active .pay-step-badge,
-.pay-step-item.is-active .pay-step-dot {
-  color: #f5d061;
-  background: #17140c;
-  border: 1.5px solid #d4af37;
-  box-shadow: 0 0 10px rgba(212, 175, 55, 0.28);
+@keyframes payNodeRing {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(201, 168, 106, 0.16); }
+  50% { box-shadow: 0 0 0 5px rgba(201, 168, 106, 0.05); }
 }
 
-.pay-step-row.is-done .pay-step-badge,
-.pay-step-item.is-done .pay-step-dot {
-  color: #ffffff;
-  background: #16a34a;
-  border: 1.5px solid #22c55e;
+.pay-track__body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
 }
 
-.pay-step-text,
-.pay-step-label {
-  font-size: 13px;
-  color: #64748b;
+.pay-track__index {
+  font-family: var(--mono);
+  font-size: 9px;
   font-weight: 500;
+  letter-spacing: 0.14em;
+  color: rgba(244, 244, 245, 0.28);
 }
 
-.pay-step-row.is-active .pay-step-text,
-.pay-step-item.is-active .pay-step-label {
-  color: #f8fafc;
+.pay-track__label {
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: rgba(244, 244, 245, 0.4);
+}
+
+.pay-track__step.is-done .pay-track__label {
+  color: rgba(244, 244, 245, 0.78);
+}
+
+.pay-track__step.is-active .pay-track__label {
+  color: #f4f4f5;
   font-weight: 600;
 }
 
-.pay-step-row.is-done .pay-step-text,
-.pay-step-item.is-done .pay-step-label {
-  color: #cbd5e1;
+.pay-track__state {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 16px;
+  color: #c9a86a;
 }
 
-.pay-step-inline-spin,
-.pay-step-spinner {
-  margin-left: auto;
-  color: #f5d061;
-}
-
-.pay-progress-footer-note,
-.pay-progress-security {
+/* ---- footer ---------------------------------------------------------- */
+.pay-progress-footer-note {
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: 6px;
-  margin-top: 18px;
-  font-size: 11.5px;
-  color: #64748b;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 11px;
+  color: rgba(244, 244, 245, 0.36);
 }
 
-.pay-shield-svg,
-.pay-shield-icon {
-  color: #64748b;
-}
-
-.pay-progress-notice,
-.pay-progress-slow-alert {
+.pay-progress-notice {
   margin-top: 12px;
-  padding: 8px 12px;
-  border-radius: 6px;
-  background: rgba(245, 158, 11, 0.08);
+  padding: 8px 10px;
   border: 1px solid rgba(245, 158, 11, 0.2);
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.06);
   font-size: 11.5px;
-  color: #fbbf24;
-  text-align: center;
+  line-height: 1.5;
+  color: #d9b26a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pay-progress-overlay,
+  .pay-progress-dialog,
+  .pay-track__runner,
+  .pay-track__step.is-active .pay-track__node {
+    animation: none;
+  }
+
+  .pay-track__runner {
+    display: none;
+  }
 }
 
 /* ==========================================================================

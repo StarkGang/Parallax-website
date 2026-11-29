@@ -22,6 +22,7 @@ import ParallaxIdCard, {
   generateToneTriad,
 } from '../components/ParallaxIdCard.jsx';
 import { Button, Eyebrow, Feedback, Field, useAsync } from '../components/admin-ui.jsx';
+import { HoldToConfirm } from '../components/HoldToConfirm.jsx';
 import { normalizeYear } from '../components/AttendeeInputs.jsx';
 
 const PRESET_GROUPS = [...new Set(ADMIN_PRESETS.map((preset) => preset.group))];
@@ -392,7 +393,6 @@ export default function AdminIdCardStudio() {
 
   const handleRevokeCard = async (card) => {
     if (!edition?.id) return;
-    if (!window.confirm(`Revoke ${card.code}? Scanning it will be denied at the desk.`)) return;
     try {
       await adminApi.revokeCustomCredential(edition.id, card.id, {
         reason: 'Revoked from the ID card studio',
@@ -762,14 +762,15 @@ export default function AdminIdCardStudio() {
                   >
                     PDF
                   </Button>
-                  <Button
-                    size="small"
+                  <HoldToConfirm
+                    size="sm"
                     variant="danger"
+                    title="Scanning a revoked card is denied at the desk"
                     disabled={card.status !== 'active'}
-                    onClick={() => handleRevokeCard(card)}
+                    onConfirm={() => handleRevokeCard(card)}
                   >
-                    Revoke
-                  </Button>
+                    Hold: Revoke
+                  </HoldToConfirm>
                 </div>
               </div>
             ))}

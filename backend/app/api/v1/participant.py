@@ -16,6 +16,7 @@ from app.models.commerce import Ticket
 from app.models.edition import ConventionEdition
 from app.schemas.participant import (
     AddonRequest,
+    CancellationRequestCreate,
     CheckoutRequest,
     PassView,
     QuoteRequest,
@@ -24,6 +25,7 @@ from app.schemas.participant import (
 )
 from app.schemas.registration import PaymentVerification
 from app.services import (
+    cancellation_requests as cancellation_service,
     college_registrations as college_service,
     editions as edition_service,
     idempotency as idempotency_service,
@@ -175,20 +177,76 @@ async def release_unpaid_order(
     "/registrations/{registration_id}",
     dependencies=[Depends(limiter("registration_cancel", 20, 60))],
 )
-async def cancel_registration(
+async def cancel_registration_removed(
     edition_id: uuid.UUID,
     registration_id: uuid.UUID,
+) -> dict:
+    """Cancelling a seat is no longer instant.
+
+    The old endpoint cancelled the seat and queued a refund in one call. It is
+    kept only to tell an outdated client why nothing happened, instead of
+    silently ignoring the request or cancelling without the desk's approval.
+    """
+    raise Conflict(
+        "Cancelling a registration now needs the organisers' approval. "
+        "Send a cancellation request instead.",
+        code="CANCELLATION_REQUIRES_REQUEST",
+    )
+
+
+@router.get(
+    "/cancellation-requests",
+    dependencies=[Depends(memory_limiter("registrations_read", 120, 60))],
+)
+async def my_cancellation_requests(
+    edition_id: uuid.UUID,
+    ctx: AuthContext = Depends(current_context),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    rows = await cancellation_service.list_for_user(db, ctx.user.id, edition_id)
+    return {"data": [cancellation_service.request_payload(row) for row in rows]}
+
+
+@router.post(
+    "/registrations/{registration_id}/cancellation-request",
+    dependencies=[Depends(limiter("registration_cancel", 20, 60))],
+)
+async def request_cancellation(
+    edition_id: uuid.UUID,
+    registration_id: uuid.UUID,
+    payload: CancellationRequestCreate,
     request: Request,
     ctx: AuthContext = Depends(current_context),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    result = await reg_service.cancel_registration(
-        db, request, ctx.user.id, registration_id
+    row = await cancellation_service.create_request(
+        db,
+        request,
+        ctx.user.id,
+        edition_id,
+        registration_id,
+        payload.reason,
     )
     await db.commit()
-    # ``alreadyCancelled`` tells a repeat click apart from the cancellation
-    # that actually happened.
-    return {"data": result}
+    return {"data": cancellation_service.request_payload(row)}
+
+
+@router.delete(
+    "/cancellation-requests/{request_id}",
+    dependencies=[Depends(limiter("registration_cancel", 20, 60))],
+)
+async def withdraw_cancellation_request(
+    edition_id: uuid.UUID,
+    request_id: uuid.UUID,
+    request: Request,
+    ctx: AuthContext = Depends(current_context),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    row = await cancellation_service.withdraw(
+        db, request, ctx.user.id, edition_id, request_id
+    )
+    await db.commit()
+    return {"data": cancellation_service.request_payload(row)}
 
 
 # --------------------------------------------------------------------------- #

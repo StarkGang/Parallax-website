@@ -551,11 +551,65 @@ async def act_buy_seat_unwrapped(world: World, actor: str, event_id):
 
 
 async def act_cancel_seat(world: World, actor: str, registration_id: str, reason=None) -> dict:
+    """The removed instant-cancel endpoint; it now only explains the new flow."""
     a = world.actor(actor)
     resp = await a.client.request(
         "DELETE",
         f"/api/v1/editions/{world.ctx.edition_id}/registrations/{registration_id}",
         json={"reason": reason} if reason else None,
+    )
+    return _unwrap(resp)
+
+
+async def act_request_cancellation_raw(
+    world: World, actor: str, registration_id: str, reason: str = "Changed plans"
+):
+    """File a participant cancellation request (the new cancel flow)."""
+    a = world.actor(actor)
+    return await a.client.post(
+        f"/api/v1/editions/{world.ctx.edition_id}/registrations/{registration_id}/cancellation-request",
+        json={"reason": reason},
+    )
+
+
+async def act_request_cancellation(
+    world: World, actor: str, registration_id: str, reason: str = "Changed plans"
+) -> dict:
+    return _unwrap(
+        await act_request_cancellation_raw(world, actor, registration_id, reason)
+    )
+
+
+async def act_decide_cancellation_raw(
+    world: World,
+    actor: str,
+    request_id: str,
+    *,
+    approve: bool = True,
+    note: str | None = "ok",
+):
+    """Desk decision on a cancellation request."""
+    a = world.actor(actor)
+    verb = "approve" if approve else "reject"
+    return await a.client.post(
+        f"/api/v1/editions/{world.ctx.edition_id}/admin/registration/cancellation-requests/{request_id}/{verb}",
+        json={"note": note} if note is not None else {},
+    )
+
+
+async def act_approve_cancellation(
+    world: World, actor: str, request_id: str, *, note: str | None = "ok"
+) -> dict:
+    return _unwrap(
+        await act_decide_cancellation_raw(world, actor, request_id, approve=True, note=note)
+    )
+
+
+async def act_release_order(world: World, actor: str, order_id: str) -> dict:
+    """Drop an unpaid hold by releasing its order (no money ever moved)."""
+    a = world.actor(actor)
+    resp = await a.client.post(
+        f"/api/v1/editions/{world.ctx.edition_id}/orders/{order_id}/release"
     )
     return _unwrap(resp)
 
@@ -692,12 +746,18 @@ async def act_admin_refund_action(
     amount_paise: int | None = None,
     note=None,
     gateway_refund_id: str | None = None,
+    reason_code: str | None = None,
 ) -> dict:
     a = world.actor(actor)
     payload: dict[str, Any] = {"action": action}
     if amount_paise is not None:
         payload["amountPaise"] = amount_paise
-    if note is not None:
+    # The API requires a reason code and note to initiate a refund; default
+    # them here so scenario steps read like the action they describe.
+    if action == "initiate":
+        payload["reasonCode"] = reason_code or "attendee_cancelled"
+        payload["note"] = note if note is not None else "refund"
+    elif note is not None:
         payload["note"] = note
     if gateway_refund_id is not None:
         payload["gatewayRefundId"] = gateway_refund_id
@@ -966,12 +1026,16 @@ async def act_admin_refund_action_raw(
     amount_paise: int | None = None,
     note=None,
     gateway_refund_id: str | None = None,
+    reason_code: str | None = None,
 ):
     a = world.actor(actor)
     payload: dict[str, Any] = {"action": action}
     if amount_paise is not None:
         payload["amountPaise"] = amount_paise
-    if note is not None:
+    if action == "initiate":
+        payload["reasonCode"] = reason_code or "attendee_cancelled"
+        payload["note"] = note if note is not None else "refund"
+    elif note is not None:
         payload["note"] = note
     if gateway_refund_id is not None:
         payload["gatewayRefundId"] = gateway_refund_id

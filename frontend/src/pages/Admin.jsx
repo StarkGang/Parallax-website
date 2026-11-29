@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import '../styles/admin-ui.css';
+import { HoldToConfirm } from '../components/HoldToConfirm.jsx';
 import { usePortalAvatar } from '../lib/portalAvatar.js';
 import { resolveImageUrl } from '../lib/imageUrl.js';
 import {
@@ -12,7 +13,9 @@ import {
 } from 'react-router-dom';
 import jsQR from 'jsqr';
 import {
+  AlertTriangle,
   ArrowUpRight,
+  BookOpen,
   CalendarDays,
   Camera,
   CameraOff,
@@ -32,6 +35,7 @@ import {
   IndianRupee,
   LayoutDashboard,
   LogOut,
+  Mail,
   Megaphone,
   PanelLeft,
   PanelLeftClose,
@@ -83,12 +87,15 @@ import { clearAsyncCache, useAsync, useDebounced } from '../components/ui.jsx';
 
 const LOGO =
   String(import.meta.env.BASE_URL) +
-  'images/Parallax Brochure Design Assets/Parallax Design Utilities/logos/logo.webp';
+  'images/brand/logo.webp';
 
 const NAV_GROUPS = [
   {
     label: 'Overview',
-    items: [['Overview', '/manage', LayoutDashboard]],
+    items: [
+      ['Overview', '/manage', LayoutDashboard],
+      ['Instructions', '/manage/instructions', BookOpen],
+    ],
   },
   {
     label: 'Operations',
@@ -132,6 +139,7 @@ const NAV_GROUPS = [
     label: 'System',
     items: [
       ['Audit log', '/manage/audit', FileText],
+      ['Email outbox', '/manage/notifications', Mail],
       ['DB playground', '/manage/database', Database],
     ],
   },
@@ -300,10 +308,7 @@ export function AdminLayout() {
     setToast(null);
     const minSpin = new Promise((resolve) => setTimeout(resolve, 650));
     try {
-      await Promise.all([
-        editionId ? adminApi.sync(editionId) : Promise.resolve(),
-        minSpin,
-      ]);
+      await Promise.all([editionId ? adminApi.sync(editionId) : Promise.resolve(), minSpin]);
       clearAsyncCache();
       try {
         sessionStorage.removeItem('px_cached_edition');
@@ -1466,6 +1471,7 @@ function formFromEvent(item) {
       isFeatured: false,
       includedEligible: true,
       requiresApproval: false,
+      allowParticipantCancellation: true,
       sortOrder: 0,
       iconId: null,
       bannerUrl: '',
@@ -1498,6 +1504,7 @@ function formFromEvent(item) {
     isFeatured: Boolean(item.isFeatured),
     includedEligible: item.includedEligible !== false,
     requiresApproval: Boolean(item.requiresApproval),
+    allowParticipantCancellation: item.allowParticipantCancellation !== false,
     sortOrder: item.sortOrder ?? 0,
     iconId: item.iconId || null,
     bannerUrl: item.bannerUrl || '',
@@ -1613,6 +1620,7 @@ function EventForm({ editionId, categories, initial, onDone, onClose }) {
         registrationClosesAt:
           fromLocalInput(form.registrationClosesAt) || fromLocalInput(form.startsAt),
         requiresApproval: form.requiresApproval,
+        allowParticipantCancellation: form.allowParticipantCancellation !== false,
         iconId: form.iconId || null,
         bannerUrl: resolveImageUrl(form.bannerUrl) || null,
         accent: form.accent,
@@ -2019,6 +2027,12 @@ function EventForm({ editionId, categories, initial, onDone, onClose }) {
           label="Requires coordinator approval"
           hint="Admissions require manual verification before confirmation"
         />
+        <Toggle
+          checked={form.allowParticipantCancellation}
+          onChange={(value) => set('allowParticipantCancellation', value)}
+          label="Allow participant cancellation"
+          hint="Participants can ask to cancel a seat for this event. It also needs the edition-wide switch on; approval is always required."
+        />
       </div>
       <Feedback message={message} />
       <div className="sheet-actions">
@@ -2328,16 +2342,9 @@ function DbPlaygroundSection({ editionId, events = [], onSeeded }) {
   };
 
   const handleSeed = async (e) => {
-    e.preventDefault();
+    e?.preventDefault?.();
     setError(null);
     setResult(null);
-    if (
-      !window.confirm(
-        'Seed passes or registrations directly in the database? This writes real data and is audited.',
-      )
-    ) {
-      return;
-    }
 
     if (!emailOrId.trim()) {
       setError('Please provide participant email or user ID');
@@ -2482,9 +2489,14 @@ function DbPlaygroundSection({ editionId, events = [], onSeeded }) {
           >
             Clear
           </Button>
-          <Button type="submit" variant="danger" loading={busy} icon={Database}>
-            {busy ? 'Restoring & broadcasting' : 'Seed & confirm in database'}
-          </Button>
+          <HoldToConfirm
+            variant="danger"
+            duration={1800}
+            loading={busy}
+            onConfirm={() => handleSeed()}
+          >
+            {busy ? 'Restoring & broadcasting' : 'Hold to seed & confirm'}
+          </HoldToConfirm>
         </div>
       </form>
     </Panel>
@@ -2583,8 +2595,13 @@ export function AdminPolicy() {
     holdMinutes: Number(form.holdMinutes) || 15,
     selectionChangeDeadline: fromLocalInput(form.deadline),
     gstNote: form.gstNote || null,
-    platformFeeBps: Math.max(0, Math.min(2500, Math.round((Number(form.platformFeePercent) || 0) * 100))),
-    platformFeeExemptUnderPaise: form.platformFeeExemptUnder ? paise(form.platformFeeExemptUnder) : 0,
+    platformFeeBps: Math.max(
+      0,
+      Math.min(2500, Math.round((Number(form.platformFeePercent) || 0) * 100)),
+    ),
+    platformFeeExemptUnderPaise: form.platformFeeExemptUnder
+      ? paise(form.platformFeeExemptUnder)
+      : 0,
     reason: form.reason || 'Updated in the staff console',
   });
 
@@ -2795,9 +2812,7 @@ export function AdminPolicy() {
         </div>
       </Panel>
 
-      <DataTable
-        head={['Version', 'Included', 'Cap', 'Published', 'Reason', '']}
-      >
+      <DataTable head={['Version', 'Included', 'Cap', 'Published', 'Reason', '']}>
         {rows.map((row) => (
           <tr key={row.id}>
             <td>
@@ -2811,24 +2826,15 @@ export function AdminPolicy() {
             <td>{row.reason || '-'}</td>
             <td style={{ textAlign: 'right' }}>
               {!row.isCurrent ? (
-                <button
-                  type="button"
+                <HoldToConfirm
+                  size="sm"
+                  variant="danger"
+                  loading={busy}
                   title={`Delete policy v${row.version}`}
-                  disabled={busy}
-                  onClick={() => deleteVersion(row)}
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    color: '#f87171',
-                    cursor: busy ? 'not-allowed' : 'pointer',
-                    padding: '4px 6px',
-                    borderRadius: '6px',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                  }}
+                  onConfirm={() => deleteVersion(row)}
                 >
-                  <Trash2 size={15} />
-                </button>
+                  Hold: Delete
+                </HoldToConfirm>
               ) : null}
             </td>
           </tr>
@@ -2880,13 +2886,6 @@ export function AdminTeams() {
   };
 
   const disband = async (team) => {
-    if (
-      !window.confirm(
-        `Disband team "${team.name}"? All members' seats and tickets will be revoked and paid fees refunded.`,
-      )
-    ) {
-      return;
-    }
     setBusy(`disband-${team.id}`);
     setMessage(null);
     try {
@@ -2964,14 +2963,14 @@ export function AdminTeams() {
                 >
                   {t.status === 'locked' ? 'Unlock' : 'Lock'}
                 </Button>
-                <Button
+                <HoldToConfirm
                   size="sm"
-                  variant="ghost"
-                  disabled={busy === `disband-${t.id}`}
-                  onClick={() => disband(t)}
+                  variant="danger"
+                  loading={busy === `disband-${t.id}`}
+                  onConfirm={() => disband(t)}
                 >
-                  Disband
-                </Button>
+                  Hold: Disband
+                </HoldToConfirm>
               </div>
             ) : (
               '—'
@@ -3391,12 +3390,15 @@ export function AdminRegistrations() {
                       ) : row.refundStatus === 'partial' ? (
                         <div style={{ marginTop: 2 }}>
                           <Badge tone="warn">
-                            Partly refunded {money(row.refundedAmountPaise)} of {money(row.feePaise)}
+                            Partly refunded {money(row.refundedAmountPaise)} of{' '}
+                            {money(row.feePaise)}
                           </Badge>
                         </div>
                       ) : row.refundStatus === 'in_flight' ? (
                         <div style={{ marginTop: 2 }}>
-                          <Badge tone="warn">Refund in flight {money(row.refundedAmountPaise)}</Badge>
+                          <Badge tone="warn">
+                            Refund in flight {money(row.refundedAmountPaise)}
+                          </Badge>
                         </div>
                       ) : row.refundStatus === 'pending' ? (
                         <div style={{ marginTop: 2 }}>
@@ -3433,7 +3435,10 @@ export function AdminRegistrations() {
                         setActionMessage(null);
                         try {
                           await adminApi.approveEventRegistration(editionId, row.id);
-                          setActionMessage({ tone: 'success', text: `Approved ${row.userName} for ${row.eventTitle}.` });
+                          setActionMessage({
+                            tone: 'success',
+                            text: `Approved ${row.userName} for ${row.eventTitle}.`,
+                          });
                           rows.reload();
                         } catch (err) {
                           setActionMessage({ tone: 'error', text: err.message });
@@ -3650,8 +3655,8 @@ export function AdminRegistrations() {
                                   <>
                                     {' '}
                                     and <b>{money(retained)}</b> is retained as the cancellation
-                                    charge. The retained amount stays refundable later from this
-                                    row if you change your mind.
+                                    charge. The retained amount stays refundable later from this row
+                                    if you change your mind.
                                   </>
                                 ) : (
                                   ' - that is the whole refundable amount.'
@@ -3731,16 +3736,20 @@ export function AdminRegistrations() {
         </label>
 
         <div className="sheet-actions">
-          <Button variant="ghost" onClick={() => setForceCancelTarget(null)}>
+          <Button
+            variant="ghost"
+            onClick={() => setForceCancelTarget(null)}
+          >
             Keep Registration
           </Button>
-          <Button
+          <HoldToConfirm
             variant="danger"
-            onClick={submitForceCancel}
-            disabled={actionBusy || forceCancelForm.reason.trim().length < 3}
+            loading={actionBusy}
+            disabled={forceCancelForm.reason.trim().length < 3}
+            onConfirm={submitForceCancel}
           >
-            {actionBusy ? 'Removing...' : 'Confirm Force Removal'}
-          </Button>
+            {actionBusy ? 'Removing...' : 'Hold to force removal'}
+          </HoldToConfirm>
         </div>
       </Sheet>
 
@@ -3811,19 +3820,20 @@ export function AdminRegistrations() {
           <Button variant="ghost" onClick={() => setRefundTarget(null)}>
             Cancel
           </Button>
-          <Button
-            onClick={submitRefund}
+          <HoldToConfirm
+            variant="danger"
+            loading={actionBusy}
             disabled={
-              actionBusy ||
               !refundForm.amount ||
               Number(refundForm.amount) <= 0 ||
               Number(refundForm.amount) > (refundTarget?.refundableAmountPaise || 0) / 100
             }
+            onConfirm={submitRefund}
           >
             {actionBusy
               ? 'Processing...'
-              : `Issue Refund (${money(Math.round(Number(refundForm.amount || 0) * 100))})`}
-          </Button>
+              : `Hold to refund (${money(Math.round(Number(refundForm.amount || 0) * 100))})`}
+          </HoldToConfirm>
         </div>
       </Sheet>
 
@@ -4033,7 +4043,12 @@ export function AdminUsers() {
           <Button variant="ghost" onClick={() => setTarget(null)}>
             Cancel
           </Button>
-          <Button onClick={apply}>Apply change</Button>
+          <HoldToConfirm
+            variant={target?.status === 'active' ? 'danger' : 'neutral'}
+            onConfirm={apply}
+          >
+            {target?.status === 'active' ? 'Hold to suspend account' : 'Hold to reactivate'}
+          </HoldToConfirm>
         </div>
       </Sheet>
     </>
@@ -4139,7 +4154,9 @@ export function AdminPayments() {
       // refunds already committed) so we never accidentally double-refund.
       const maxPaise = target?.remainingPaise ?? target?.amountPaise ?? 0;
       if (amtPaise > maxPaise) {
-        throw new Error(`Refund cannot exceed the remaining refundable amount of ${money(maxPaise)}.`);
+        throw new Error(
+          `Refund cannot exceed the remaining refundable amount of ${money(maxPaise)}.`,
+        );
       }
       const res = await adminApi.createRefund(editionId, {
         orderId: target.id,
@@ -4196,7 +4213,16 @@ export function AdminPayments() {
       {payments.loading ? <Loading label="Loading payments" rows={2} /> : null}
       {payments.error ? <ErrorBox error={payments.error} onRetry={payments.reload} /> : null}
       <DataTable
-        head={['Participant', 'What they paid for', 'Amount', 'Refunded', 'Status', 'Created', 'Paid', '']}
+        head={[
+          'Participant',
+          'What they paid for',
+          'Amount',
+          'Refunded',
+          'Status',
+          'Created',
+          'Paid',
+          '',
+        ]}
         empty={!list.length && !payments.loading ? 'No payments recorded.' : null}
       >
         {list.map((row) => {
@@ -4215,7 +4241,8 @@ export function AdminPayments() {
               <td>
                 <b>{row.purposeLabel || row.purpose}</b>
                 <div className="table-sub">
-                  Order <span className="mono-note">{row.shortId || String(row.id).slice(0, 8)}</span>
+                  Order{' '}
+                  <span className="mono-note">{row.shortId || String(row.id).slice(0, 8)}</span>
                   {seats.length
                     ? ` · ${seats.length} seat${seats.length === 1 ? '' : 's'} · ${liveSeats} still held`
                     : ''}
@@ -4240,7 +4267,9 @@ export function AdminPayments() {
               </td>
               <td>
                 {refunded > 0 ? (
-                  <span style={{ color: 'var(--adm-bad)', fontWeight: 600 }}>-{money(refunded)}</span>
+                  <span style={{ color: 'var(--adm-bad)', fontWeight: 600 }}>
+                    -{money(refunded)}
+                  </span>
                 ) : (
                   <span className="muted" style={{ fontSize: '12px' }}>
                     —
@@ -4265,7 +4294,9 @@ export function AdminPayments() {
                   </div>
                 ) : null}
                 {row.pendingRefundCount > 0 ? (
-                  <div className="table-sub">{row.pendingRefundCount} request awaiting confirmation</div>
+                  <div className="table-sub">
+                    {row.pendingRefundCount} request awaiting confirmation
+                  </div>
                 ) : null}
               </td>
               <td>{date(row.createdAt)}</td>
@@ -4301,7 +4332,9 @@ export function AdminPayments() {
             icon={Wallet}
             label="Awaiting finance action"
             value={String(refundStats.pendingCount)}
-            badge={refundStats.pendingCount ? `${money(refundStats.pendingPaise)} to confirm` : 'none'}
+            badge={
+              refundStats.pendingCount ? `${money(refundStats.pendingPaise)} to confirm` : 'none'
+            }
             badgeTone={refundStats.pendingCount ? 'warn' : 'muted'}
             note="Pending or failed requests the desk has to decide."
           />
@@ -4336,7 +4369,17 @@ export function AdminPayments() {
         </div>
       ) : null}
       <DataTable
-        head={['Refund', 'Participant', 'What was refunded', 'Amount', 'Reason', 'Status', 'Requested', 'Processed', 'Actions']}
+        head={[
+          'Refund',
+          'Participant',
+          'What was refunded',
+          'Amount',
+          'Reason',
+          'Status',
+          'Requested',
+          'Processed',
+          'Actions',
+        ]}
         empty={!refundRows.length ? 'No refunds requested.' : null}
       >
         {refundRows.map((row) => {
@@ -4374,7 +4417,8 @@ export function AdminPayments() {
               <td>
                 <b>{money(row.amountPaise)}</b>
                 <div className="table-sub">
-                  of {money(row.orderAmountPaise)} order · {money(Number(row.orderRefundedPaise) || 0)} refunded
+                  of {money(row.orderAmountPaise)} order ·{' '}
+                  {money(Number(row.orderRefundedPaise) || 0)} refunded
                 </div>
                 {orderLeft > 0 ? (
                   <div className="table-sub" style={{ color: 'var(--adm-warn)' }}>
@@ -4443,14 +4487,14 @@ export function AdminPayments() {
               </td>
               <td>
                 {row.status === 'pending' || row.status === 'failed' ? (
-                  <button
-                    type="button"
-                    className="table-action"
-                    disabled={busyRefundId === row.id}
-                    onClick={() => processRefundRow(row)}
+                  <HoldToConfirm
+                    size="sm"
+                    variant="danger"
+                    loading={busyRefundId === row.id}
+                    onConfirm={() => processRefundRow(row)}
                   >
-                    {busyRefundId === row.id ? 'Working…' : 'Confirm & Refund'}
-                  </button>
+                    {busyRefundId === row.id ? 'Working…' : 'Hold: Confirm & Refund'}
+                  </HoldToConfirm>
                 ) : row.status === 'processing' ? (
                   <button
                     type="button"
@@ -4544,17 +4588,17 @@ export function AdminPayments() {
         (target?.remainingPaise ?? 0) > 0 &&
         Math.round(Number(form.amount || 0) * 100) >= (target?.remainingPaise ?? 0) ? (
           <InlineMessage tone="warn">
-            Refunding the whole remaining {money(target?.remainingPaise ?? 0)} returns all the money on
-            this order, so the {target.liveSeatCount} seat
+            Refunding the whole remaining {money(target?.remainingPaise ?? 0)} returns all the money
+            on this order, so the {target.liveSeatCount} seat
             {target.liveSeatCount === 1 ? '' : 's'} still held on it are released and their tickets
             revoked. Refund a smaller amount to keep the seats.
           </InlineMessage>
         ) : target?.liveSeatCount > 0 ? (
           <InlineMessage tone="info">
             A partial refund returns money only. The seat
-            {target.liveSeatCount === 1 ? '' : 's'} stay live. To cancel a seat and keep part of
-            its fee (a late cancellation, for example), use <b>Force Remove</b> on the Registrations
-            tab with a custom refund amount.
+            {target.liveSeatCount === 1 ? '' : 's'} stay live. To cancel a seat and keep part of its
+            fee (a late cancellation, for example), use <b>Force Remove</b> on the Registrations tab
+            with a custom refund amount.
           </InlineMessage>
         ) : null}
         <Field label="Note">
@@ -4709,13 +4753,6 @@ export function AdminCheckin() {
 
   const handleUndoAttendance = async (attendanceId) => {
     if (!attendanceId) return;
-    if (
-      !window.confirm(
-        'Warning: This will reset this attendance record so the attendee can be scanned and marked again. Continue?',
-      )
-    ) {
-      return;
-    }
     setMessage(null);
     try {
       await adminApi.deleteAttendance(editionId, attendanceId);
@@ -5338,14 +5375,14 @@ export function AdminCheckin() {
                 </td>
                 <td>
                   {item.attended ? (
-                    <button
-                      type="button"
-                      className="table-action"
-                      style={{ color: '#f87171' }}
-                      onClick={() => handleUndoAttendance(item.attendanceId)}
+                    <HoldToConfirm
+                      size="sm"
+                      variant="danger"
+                      title="Resets the record so the attendee can be scanned again"
+                      onConfirm={() => handleUndoAttendance(item.attendanceId)}
                     >
-                      Undo
-                    </button>
+                      Hold: Undo
+                    </HoldToConfirm>
                   ) : item.status !== 'cancelled' ? (
                     <button
                       type="button"
@@ -5678,9 +5715,9 @@ export function AdminAnnouncements() {
           <Button variant="ghost" onClick={() => setConfirm(null)}>
             Keep it
           </Button>
-          <Button onClick={remove} icon={Trash2}>
-            Delete
-          </Button>
+          <HoldToConfirm variant="danger" onConfirm={remove}>
+            Hold to delete announcement
+          </HoldToConfirm>
         </div>
       </Sheet>
     </>
@@ -5715,12 +5752,6 @@ export function AdminAttendance() {
   const list = rows.data?.data || [];
 
   const handleRevoke = async (attendanceId) => {
-    if (
-      !window.confirm(
-        'Warning: This will reset this attendance record so the attendee can be scanned and marked again. Continue?',
-      )
-    )
-      return;
     try {
       await adminApi.deleteAttendance(editionId, attendanceId);
       rows.reload();
@@ -5803,14 +5834,14 @@ export function AdminAttendance() {
               )}
             </td>
             <td>
-              <button
-                type="button"
-                className="table-action"
-                style={{ color: '#f87171' }}
-                onClick={() => handleRevoke(row.id)}
+              <HoldToConfirm
+                size="sm"
+                variant="danger"
+                title="Resets the record so the attendee can be scanned again"
+                onConfirm={() => handleRevoke(row.id)}
               >
-                Revoke
-              </button>
+                Hold: Revoke
+              </HoldToConfirm>
             </td>
           </tr>
         ))}
@@ -5858,6 +5889,168 @@ export function AdminAudit() {
               ) : (
                 '-'
               )}
+            </td>
+          </tr>
+        ))}
+      </DataTable>
+    </>
+  );
+}
+
+export function AdminNotifications() {
+  const { editionId } = useSite();
+  const [status, setStatus] = useState('');
+  const [query, setQuery] = useState('');
+  const debounced = useDebounced(query);
+  const [busyId, setBusyId] = useState(null);
+  const [message, setMessage] = useState(null);
+
+  const rows = useAsync(
+    () =>
+      adminApi.notifications(editionId, {
+        status: status || undefined,
+        q: debounced || undefined,
+      }),
+    [editionId, status, debounced],
+    { enabled: Boolean(editionId) },
+  );
+  const list = rows.data?.data || [];
+
+  const counts = list.reduce(
+    (acc, row) => {
+      acc.total += 1;
+      if (row.status === 'sent') acc.sent += 1;
+      else if (row.status === 'failed') acc.failed += 1;
+      else if (row.status === 'skipped') acc.skipped += 1;
+      else acc.queued += 1;
+      return acc;
+    },
+    { total: 0, sent: 0, failed: 0, skipped: 0, queued: 0 },
+  );
+
+  const resend = async (row) => {
+    setBusyId(row.id);
+    setMessage(null);
+    try {
+      await adminApi.resendNotification(editionId, row.id);
+      setMessage({
+        tone: 'success',
+        text: `Queued again for ${row.recipient}. The body is rebuilt at send time with a fresh QR.`,
+      });
+      rows.reload();
+    } catch (err) {
+      setMessage({ tone: 'error', text: err.message });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const tone = (value) =>
+    value === 'sent' ? 'good' : value === 'failed' ? 'bad' : value === 'skipped' ? 'muted' : 'warn';
+
+  return (
+    <>
+      <SectionHead
+        kicker="COMMUNICATION"
+        title="Email outbox"
+        subtitle="Every transactional email the system sent, tried to send, or owed while no provider was configured."
+      />
+      <Feedback message={message} />
+
+      <div className="adm-metrics">
+        <MetricCard
+          icon={Megaphone}
+          label="Sent"
+          value={String(counts.sent)}
+          note="Delivered to the mail provider."
+        />
+        <MetricCard
+          icon={RefreshCw}
+          label="Queued"
+          value={String(counts.queued)}
+          note="Waiting for the dispatcher."
+          badge={counts.queued ? 'next tick' : 'none'}
+          badgeTone="muted"
+        />
+        <MetricCard
+          icon={AlertTriangle}
+          label="Failed"
+          value={String(counts.failed)}
+          note="Provider rejected it; retried automatically until the cap."
+          badge={counts.failed ? 'needs attention' : 'none'}
+          badgeTone={counts.failed ? 'bad' : 'muted'}
+        />
+        <MetricCard
+          icon={Mail}
+          label="Skipped"
+          value={String(counts.skipped)}
+          note="Owed while no email provider was configured."
+          badge={counts.skipped ? 'provider off' : 'none'}
+          badgeTone={counts.skipped ? 'warn' : 'muted'}
+        />
+      </div>
+
+      <div className="table-filters">
+        <Field label="Search recipient">
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="name@example.com"
+          />
+        </Field>
+        <Field label="Status">
+          <select value={status} onChange={(event) => setStatus(event.target.value)}>
+            <option value="">All statuses</option>
+            <option value="queued">Queued</option>
+            <option value="sent">Sent</option>
+            <option value="failed">Failed</option>
+            <option value="skipped">Skipped</option>
+          </select>
+        </Field>
+        <Button variant="ghost" onClick={rows.reload} icon={RefreshCw} loading={rows.refreshing}>
+          Refresh
+        </Button>
+      </div>
+
+      {rows.loading ? <Loading label="Loading notifications" rows={2} /> : null}
+      {rows.error ? <ErrorBox error={rows.error} onRetry={rows.reload} /> : null}
+
+      <DataTable
+        head={['Recipient', 'Email', 'Status', 'Attempts', 'Sent', '']}
+        empty={!list.length && !rows.loading ? 'No notifications recorded yet.' : null}
+      >
+        {list.map((row) => (
+          <tr key={row.id}>
+            <td>
+              <b>{row.recipient}</b>
+              {row.registration ? <div className="table-sub">{row.registration}</div> : null}
+            </td>
+            <td>
+              {row.template}
+              {row.hasQr ? <div className="table-sub">includes entry QR</div> : null}
+              {row.lastError ? (
+                <div className="table-sub" style={{ color: 'var(--adm-bad)' }}>
+                  {row.lastError}
+                </div>
+              ) : null}
+            </td>
+            <td>
+              <Badge tone={tone(row.status)}>{row.status}</Badge>
+            </td>
+            <td>{row.attempts}</td>
+            <td>
+              {row.sentAt ? dateTime(row.sentAt) : '-'}
+              <div className="table-sub">{row.scheduledAt ? dateTime(row.scheduledAt) : ''}</div>
+            </td>
+            <td>
+              <button
+                type="button"
+                className="table-action"
+                disabled={busyId === row.id}
+                onClick={() => resend(row)}
+              >
+                {busyId === row.id ? 'Queuing…' : 'Resend'}
+              </button>
             </td>
           </tr>
         ))}
@@ -6197,11 +6390,10 @@ export function AdminSettings() {
             <div className="icon-tile" key={icon.id}>
               <img src={icon.url} alt={icon.name} />
               <span>{icon.name}</span>
-              <button
-                className="table-action danger"
-                onClick={async () => {
-                  if (!window.confirm(`Archive the icon "${icon.name}"? Pages stop showing it.`))
-                    return;
+              <HoldToConfirm
+                size="sm"
+                variant="danger"
+                onConfirm={async () => {
                   try {
                     await adminApi.archiveIcon(editionId, icon.id);
                     await icons.reload();
@@ -6210,8 +6402,8 @@ export function AdminSettings() {
                   }
                 }}
               >
-                Archive
-              </button>
+                Hold: Archive
+              </HoldToConfirm>
             </div>
           ))}
           {!iconRows.length ? <p className="muted">No icons uploaded yet.</p> : null}

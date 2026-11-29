@@ -93,15 +93,25 @@ async def test_repeat_cancel_says_it_was_already_cancelled(
     event = await _open_event(db_session, ctx.edition_id)
     seat_id = await _pass_and_seat(client, db_session, ctx, user, event)
 
+    # Instant cancel is gone: the old endpoint only explains the new flow.
     first = await client.delete(f"{BASE}/{ctx.edition_id}/registrations/{seat_id}")
-    assert first.status_code == 200, first.text
-    assert first.json()["data"]["applied"] is True
-    assert first.json()["data"]["alreadyCancelled"] is False
+    assert first.status_code == 409, first.text
+    assert first.json()["error"]["code"] == "CANCELLATION_REQUIRES_REQUEST"
 
-    again = await client.delete(f"{BASE}/{ctx.edition_id}/registrations/{seat_id}")
-    assert again.status_code == 200, again.text
-    assert again.json()["data"]["applied"] is False
-    assert again.json()["data"]["alreadyCancelled"] is True
+    filed = await client.post(
+        f"{BASE}/{ctx.edition_id}/registrations/{seat_id}/cancellation-request",
+        json={"reason": "Cannot attend this year"},
+    )
+    assert filed.status_code in (200, 201), filed.text
+    assert filed.json()["data"]["status"] == "pending"
+
+    # A second click cannot open a second request or touch the seat.
+    again = await client.post(
+        f"{BASE}/{ctx.edition_id}/registrations/{seat_id}/cancellation-request",
+        json={"reason": "Cannot attend this year"},
+    )
+    assert again.status_code == 409, again.text
+    assert again.json()["error"]["code"] == "REQUEST_ALREADY_OPEN"
 
 
 async def test_repeat_join_says_it_was_already_a_member(

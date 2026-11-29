@@ -210,11 +210,25 @@ async def test_user_cancel_refund_workflow_and_team_elder_handover(client: Async
     )
     assert join_resp.status_code == 200, join_resp.text
 
-    # Leader cancels event -> member becomes leader, worklist shows pending refund
+    # Leader asks to cancel the seat -> an admin approves; the seat is released
+    # only then, and the member inherits the team.
     await _login(client, leader_email)
-    cancel_resp = await client.delete(f"/api/v1/editions/{edition_id}/registrations/{r1}")
+    cancel_resp = await client.post(
+        f"/api/v1/editions/{edition_id}/registrations/{r1}/cancellation-request",
+        json={"reason": "The team leader cannot attend the event."},
+    )
     assert cancel_resp.status_code == 200, cancel_resp.text
+    request_id = cancel_resp.json()["data"]["id"]
 
+    await _login(client, ADMIN, role="admin")
+    approved = await client.post(
+        f"/api/v1/editions/{edition_id}/admin/registration/cancellation-requests/"
+        f"{request_id}/approve",
+        json={},
+    )
+    assert approved.status_code == 200, approved.text
+
+    await _login(client, leader_email)
     wl = await client.get(f"/api/v1/editions/{edition_id}/worklist")
     assert wl.status_code == 200, wl.text
     cancelled = wl.json()["data"]["cancelledEvents"]

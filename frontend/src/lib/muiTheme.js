@@ -14,8 +14,10 @@ export const SURFACE = {
   line: 'rgba(148, 170, 205, 0.16)',
   text: '#e8eefc',
   muted: '#93a4c6',
-  accent: '#7c5cff',
-  cyan: '#38bdf8',
+  // One brand accent (gold) plus neutral steel. The old violet/cyan pair
+  // fought the editorial navy-and-gold system.
+  accent: '#d4af37',
+  cyan: '#cbd5e1',
 };
 
 const sans =
@@ -26,12 +28,12 @@ const mono = "var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace)";
 export const muiTheme = createTheme({
   palette: {
     mode: 'dark',
-    primary: { main: SURFACE.accent, light: '#a58cff', dark: '#5b3fe0', contrastText: '#ffffff' },
-    secondary: { main: SURFACE.cyan, contrastText: '#04121c' },
+    primary: { main: SURFACE.accent, light: '#e6c65c', dark: '#a8871f', contrastText: '#171204' },
+    secondary: { main: SURFACE.cyan, contrastText: '#0b1120' },
     success: { main: '#3ddc97' },
     warning: { main: '#fbbf24' },
     error: { main: '#f87171' },
-    info: { main: SURFACE.cyan },
+    info: { main: '#9db6d4' },
     background: { default: SURFACE.base, paper: SURFACE.paper },
     text: { primary: SURFACE.text, secondary: SURFACE.muted },
     divider: SURFACE.line,
@@ -87,7 +89,7 @@ export const muiTheme = createTheme({
           transition:
             'background-color 150ms cubic-bezier(.2,0,0,1), box-shadow 150ms cubic-bezier(.2,0,0,1), border-color 150ms cubic-bezier(.2,0,0,1)',
           '&:focus-visible': {
-            outline: `2px solid ${SURFACE.cyan}`,
+            outline: '2px solid rgba(226, 232, 240, 0.7)',
             outlineOffset: 2,
             boxShadow: 'none',
           },
@@ -108,9 +110,9 @@ export const muiTheme = createTheme({
         contained: {
           backgroundColor: SURFACE.accent,
           backgroundImage: 'none',
-          color: '#ffffff',
-          '&:hover': { backgroundColor: '#8769ff', boxShadow: '0 1px 2px rgba(0,0,0,0.30)' },
-          '&:active': { backgroundColor: '#8c70ff' },
+          color: '#171204',
+          '&:hover': { backgroundColor: '#dfbb4a', boxShadow: '0 1px 2px rgba(0,0,0,0.30)' },
+          '&:active': { backgroundColor: '#c9a638' },
           // Colour-specific variants must be nested on the slot: keys like
           // `containedError` are ignored by MUI and left danger buttons purple.
           '&.MuiButton-colorError': {
@@ -123,19 +125,20 @@ export const muiTheme = createTheme({
           '&.MuiButton-colorSecondary': {
             backgroundColor: SURFACE.cyan,
             backgroundImage: 'none',
-            color: '#04121c',
+            color: '#0b1120',
           },
-          '&.MuiButton-colorSecondary:hover': { backgroundColor: '#48c2f9' },
+          '&.MuiButton-colorSecondary:hover': { backgroundColor: '#e2e8f0' },
         },
         outlined: {
           borderColor: alpha('#c7c9d3', 0.42),
           backgroundColor: 'transparent',
           color: SURFACE.text,
+          // Ghost controls lift with a neutral hairline, never a brand halo.
           '&:hover': {
-            borderColor: alpha(SURFACE.accent, 0.85),
-            backgroundColor: alpha(SURFACE.accent, 0.08),
+            borderColor: 'rgba(226, 232, 240, 0.34)',
+            backgroundColor: 'rgba(255, 255, 255, 0.04)',
           },
-          '&:active': { backgroundColor: alpha(SURFACE.accent, 0.12) },
+          '&:active': { backgroundColor: 'rgba(255, 255, 255, 0.06)' },
         },
         text: { color: alpha(SURFACE.text, 0.82), '&:hover': { backgroundColor: alpha('#ffffff', 0.06) } },
       },

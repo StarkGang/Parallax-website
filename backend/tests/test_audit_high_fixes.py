@@ -219,7 +219,11 @@ def test_refund_action_schema_rejects_zero():
 
     from app.schemas.registration import RefundAction
 
-    assert RefundAction(action="initiate").amount_paise is None
+    # Initiating a refund requires a reason code and note, so supply them.
+    assert (
+        RefundAction(action="initiate", reason_code="attendee_cancelled", note="refund").amount_paise
+        is None
+    )
     with pytest.raises(ValidationError):
         RefundAction(action="initiate", amount_paise=0)
     with pytest.raises(ValidationError):

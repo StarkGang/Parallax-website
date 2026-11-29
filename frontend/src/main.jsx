@@ -12,8 +12,11 @@ import './theme.css';
 import './styles/poi.css';
 import './styles/nav.css';
 import './styles/inner-pages.css';
+import './styles/manual.css';
 import './styles/motion.css';
 import './styles/android.css';
+import './styles/bento.css';
+import './styles/receipt-printer.css';
 
 // Automatically migrate legacy hash URLs (e.g. /#/manage/policy -> /manage/policy)
 if (

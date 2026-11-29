@@ -1,0 +1,349 @@
+/* ==========================================================================
+   ISOMETRIC TOPOLOGY — Isometric Dithered 3D Clusters + Hairline Grid
+   ========================================================================== */
+
+.nf-topology {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(64px, 7.5vw, 112px) 6%;
+  background: transparent;
+}
+
+.nf-topology__inner {
+  position: relative;
+  z-index: 1;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.nf-topology__head {
+  max-width: 64ch;
+}
+
+.nf-topology__kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #f59e0b;
+}
+
+.nf-topology__head h2 {
+  margin: 12px 0 0;
+  font-family: var(--display);
+  font-size: clamp(28px, 3.8vw, 50px);
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  color: #f8fafc;
+}
+
+.nf-topology__head p {
+  margin: 12px 0 0;
+  font-size: clamp(14px, 1.15vw, 16px);
+  line-height: 1.65;
+  color: rgba(203, 213, 225, 0.78);
+}
+
+/* ---- Stage --------------------------------------------------------------- */
+
+.nf-topology__stage {
+  position: relative;
+  margin-top: clamp(24px, 3vw, 42px);
+  height: clamp(320px, 38vw, 440px);
+}
+
+.nf-topology__wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* ---- Stage status badge: progress / done, right on the animation -------- */
+
+.nf-stage-status {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  background: rgba(10, 14, 22, 0.9);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font: 700 11.5px/1 var(--mono, ui-monospace, monospace);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #f8fafc;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+}
+
+.nf-stage-status.is-done {
+  border-color: rgba(10, 228, 72, 0.55);
+  color: #d7ffe4;
+}
+
+.nf-stage-status.is-done svg {
+  color: #0ae448;
+}
+
+.nf-stage-status__spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(245, 158, 11, 0.35);
+  border-top-color: #f59e0b;
+  animation: nf-stage-spin 0.8s linear infinite;
+}
+
+@keyframes nf-stage-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nf-stage-status__spinner {
+    animation: none;
+    border-top-color: #f59e0b;
+  }
+}
+
+.nf-iso-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: clamp(180px, 24vw, 280px);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: inherit;
+  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), filter 0.35s ease;
+}
+
+.nf-iso-node:hover,
+.nf-iso-node.is-active {
+  transform: translateY(-4px) scale(1.03);
+}
+
+.nf-iso-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  margin-bottom: -14px;
+  z-index: 2;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(10, 14, 22, 0.88);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: #f8fafc;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.nf-iso-node.is-active .nf-iso-tag {
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+.nf-iso-tag-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.nf-iso-canvas-wrap {
+  width: 100%;
+  pointer-events: none;
+}
+
+.nf-iso-canvas-wrap canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+
+/* ---- Inspector Bar ------------------------------------------------------- */
+
+.nf-inspector {
+  margin-top: 16px;
+  padding: 20px 24px;
+  border-radius: 14px;
+  border: 1px solid rgba(226, 232, 240, 0.12);
+  background: rgba(11, 15, 25, 0.6);
+  backdrop-filter: blur(12px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.nf-inspector__left {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  max-width: 70ch;
+}
+
+.nf-inspector-emblem {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.nf-inspector__meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.nf-inspector-metric {
+  color: rgba(226, 232, 240, 0.55);
+}
+
+.nf-inspector__left h3 {
+  margin: 4px 0 6px;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 18px;
+  color: #f8fafc;
+}
+
+.nf-inspector__left p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: rgba(203, 213, 225, 0.8);
+}
+
+.nf-inspector__cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.1);
+  color: #f8fafc;
+  text-decoration: none;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transition: background 0.25s ease, transform 0.25s ease, border-color 0.25s ease;
+}
+
+.nf-inspector__cta:hover {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: #f59e0b;
+  transform: translateY(-2px);
+}
+
+/* ---- Flow strip: the support route the packets are tracing ------------- */
+
+.nf-flow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nf-flow__step {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border: 1px solid rgba(226, 232, 240, 0.12);
+  border-radius: 999px;
+  font: 600 11px/1 var(--mono, ui-monospace, monospace);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(203, 213, 225, 0.72);
+  transition: border-color 0.3s ease, color 0.3s ease;
+}
+
+.nf-flow__step.is-active {
+  border-color: rgba(245, 158, 11, 0.6);
+  color: #f8fafc;
+}
+
+.nf-flow__num {
+  font-weight: 700;
+  color: #f59e0b;
+}
+
+.nf-flow__label {
+  letter-spacing: 0.06em;
+}
+
+.nf-flow__step.is-done .nf-flow__num::after {
+  content: ' \2713';
+  color: #0ae448;
+}
+
+.nf-flow__status {
+  margin: 12px 0 0;
+  font: 600 11.5px/1.6 var(--mono, ui-monospace, monospace);
+  letter-spacing: 0.08em;
+  color: rgba(203, 213, 225, 0.7);
+}
+
+@media (max-width: 767px) {
+  .nf-topology__stage {
+    height: auto;
+    min-height: 360px;
+    padding: 20px 12px;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .nf-topology__wires {
+    display: none;
+  }
+
+  .nf-stage-status {
+    position: static;
+    transform: none;
+    grid-column: 1 / -1;
+    justify-self: center;
+    margin-bottom: 4px;
+  }
+
+  .nf-iso-node {
+    position: relative;
+    left: auto !important;
+    top: auto !important;
+    width: 100%;
+    max-width: 240px;
+    margin: 0 auto;
+  }
+}
+

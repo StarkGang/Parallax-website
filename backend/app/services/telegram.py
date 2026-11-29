@@ -548,6 +548,16 @@ CRITICAL_AUDIT_ACTIONS: dict[str, tuple[str, str]] = {
     "college_registration.refund_initiated": ("💸 Pass Refund Initiated", "warning"),
     "college_registration.refund_approved": ("💸 Pass Refund Approved", "warning"),
     "college_registration.refund_rejected": ("⚠️ Pass Refund Rejected", "warning"),
+    # Money actually leaving. ``refund.processed`` is the finance-desk settlement
+    # and used to be audited without ever reaching this channel.
+    "refund.processed": ("💸 Refund Settled (money out)", "critical"),
+    "registration.approved": ("✅ Event Seat Approved", "info"),
+    # Direct database writes bypass every other guard, so they stay loud.
+    "db_playground_seed": ("🛠️ DB Playground Write", "critical"),
+    "college_registration.category_change_approved": ("🔁 Pass Tier Change Approved", "warning"),
+    "college_registration.details_updated": ("✏️ Registration Details Edited", "warning"),
+    "college_registration.document_uploaded": ("📄 Document Uploaded", "info"),
+    "college_registration.document_deleted": ("🗑️ Registration Document Deleted", "warning"),
     "college_registration.config_updated": ("⚙️ Registration Settings Updated", "info"),
     "college_registration.config_category_updated": ("⚙️ Pass Tier Config Updated", "info"),
     "event.upserted": ("📅 Event Created or Updated", "info"),
@@ -556,6 +566,8 @@ CRITICAL_AUDIT_ACTIONS: dict[str, tuple[str, str]] = {
     "policy.created": ("⚙️ Registration Policy Created", "info"),
     "announcement.upserted": ("📣 Announcement Published", "info"),
     "announcement.deleted": ("📣 Announcement Deleted", "info"),
+    "stay.sold_out": ("🛏️ Hostel Stay Sold Out", "warning"),
+    "notification.resent": ("✉️ Email Resent by Desk", "info"),
     "team.leader_handover": ("👥 Team Leadership Transferred", "info"),
     "team.admin_disband": ("👥 Team Disbanded by Admin", "warning"),
     "team.admin_lock_toggle": ("🔒 Team Roster Lock Toggled", "info"),
@@ -600,6 +612,26 @@ def notify_critical_audit(
         send_telegram_alert(title, fields, severity=severity, footer="Audit trail"),
         name=f"parallax-audit-{action}",
     )
+
+
+def notify_ops(
+    title: str,
+    fields: dict[str, object] | None = None,
+    *,
+    severity: str = "info",
+    footer: str | None = None,
+    dedupe_key: str | None = None,
+) -> None:
+    """Operational alert for an event that has no audit action of its own.
+
+    Same transport as ``file_telegram_alert`` (throttled, never blocking) but
+    with an explicit dedupe key, so two different events with identical fields
+    are not silently collapsed into one message.
+    """
+    payload = dict(fields or {})
+    if dedupe_key:
+        payload.setdefault("event", dedupe_key)
+    file_telegram_alert(title, payload, severity=severity, footer=footer)
 
 
 class TelegramLogHandler(logging.Handler):

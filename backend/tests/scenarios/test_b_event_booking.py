@@ -15,6 +15,7 @@ import uuid
 import pytest
 
 from tests.scenarios.helpers import (
+    act_admin_approve,
     act_admin_approve_event_reg,
     act_admin_close_event,
     act_admin_refund_action,
@@ -374,6 +375,38 @@ async def test_pass_refunded_after_booking_tears_the_seat_down(world):
     regs = [r for r in await world.event_regs("priya") if str(r.event_id) == event["id"]]
     assert regs[-1].status == "cancelled"
     assert (await world.pass_row("priya")).status == "refunded"
+
+
+async def test_pass_approved_after_booking_keeps_the_included_seat(world):
+    """Book a free included event, then the desk approves the pass.
+
+    Approval must not cancel the attendee's included seats. The booking flow
+    never writes IncludedEventSelection rows, so the approval sync used to read
+    an empty selection and cancel every ``kind="included"`` seat (paid add-ons
+    survived), which the portal rendered as "Cancelled by User".
+    """
+    await world.add_actor("priya")
+    await world.add_owner()
+    payload = await _paid(world)
+    row = next(
+        e for e in world.ctx.events if e.included_eligible and e.format == "individual"
+    )
+    event_id = str(row.id)
+
+    reg = await _seat(world, "priya", event_id)
+    assert reg.kind == "included"
+    assert reg.status in ("confirmed", "pending")
+
+    await step(
+        world,
+        "owner: approve the pass after the booking",
+        lambda: act_admin_approve(world, "owner", payload["id"]),
+    )
+
+    regs = [r for r in await world.event_regs("priya") if str(r.event_id) == event_id]
+    assert regs, "the included seat disappeared on approval"
+    assert regs[-1].status in ("confirmed", "pending"), regs[-1].status
+    assert regs[-1].cancelled_by is None
 
 
 async def test_included_quota_is_never_oversold(world):

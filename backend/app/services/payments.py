@@ -318,6 +318,28 @@ async def mark_order_paid(
     order = locked
     if order.status in ("paid", "refunded"):
         return
+    # A captured amount that did not match the order is being returned in full.
+    # Fulfilling it now (a checkout retry, a verify call or the mock-pay button
+    # all land here) would hand out a pass for money that is on its way back.
+    # Any mismatch row blocks fulfilment for good, including a failed one: the
+    # customer pays on a fresh order, and finance resolves the stray money.
+    mismatch = (
+        await db.execute(
+            select(Refund.id)
+            .where(
+                Refund.order_id == order.id,
+                Refund.reason_code == "amount_mismatch",
+            )
+            .limit(1)
+        )
+    ).scalars().first()
+    if mismatch is not None:
+        logger.warning(
+            "blocked_fulfilment_amount_mismatch order=%s refund=%s",
+            order.id,
+            mismatch,
+        )
+        return
     order.status = "paid"
     order.paid_at = datetime.now(UTC)
 
@@ -482,6 +504,22 @@ async def mark_order_paid(
                         status="pending",
                     )
                 )
+        # Confirmation email with a room-entry QR per confirmed seat. Queued in
+        # the same transaction as the confirmation, so the ticket the email
+        # points at is the ticket that exists.
+        try:
+            from app.services import notifications as notification_service
+
+            await notification_service.seat_confirmation(
+                db,
+                order_id=order.id,
+                user_id=order.user_id,
+                edition_id=order.edition_id,
+                seats=regs,
+                amount_paise=order.amount_paise,
+            )
+        except Exception as exc:  # noqa: BLE001 - mail must not fail the payment
+            logger.warning("seat_confirmation_email_failed order=%s error=%s", order.id, str(exc)[:200])
 
     elif order.purpose == "college_registration":
         from app.services.college_registrations import finalize_paid
@@ -689,6 +727,21 @@ async def process_webhook(
                     # The money is still captured, so it has to appear in the
                     # ledger and alert finance; logging alone left the attendee
                     # paid-and-unregistered with nothing to follow up.
+                    #
+                    # Take the order lock so a concurrent mark_order_paid (a
+                    # checkout retry or verify call) cannot fulfil between the
+                    # capture and the refund row. Whoever locks first wins: if
+                    # fulfilment got there first this is a late mismatch on a
+                    # paid order, otherwise the guard in mark_order_paid refuses.
+                    locked_order = (
+                        await db.execute(
+                            select(PaymentOrder)
+                            .where(PaymentOrder.id == order.id)
+                            .with_for_update()
+                        )
+                    ).scalars().one_or_none()
+                    if locked_order is not None:
+                        order = locked_order
                     entry.processing_status = "failed"
                     entry.error = (
                         f"Amount mismatch: gateway {paid_amount} vs order {order.amount_paise}"
@@ -699,6 +752,34 @@ async def process_webhook(
                         expected=order.amount_paise,
                         received=paid_amount,
                     )
+                    # Record what the gateway actually captured. Without a
+                    # transaction row there is no payment to refund against and
+                    # the settlement screen dead-ends. The insert is idempotent
+                    # on gateway_payment_id, so a replayed webhook (new event id,
+                    # same payment) cannot create a second row.
+                    payment_id = pay_entity.get("id")
+                    transaction = None
+                    if payment_id:
+                        bind = db.get_bind()
+                        dialect = bind.dialect.name if bind is not None else "postgresql"
+                        insert_stmt = sqlite_insert if dialect == "sqlite" else pg_insert
+                        await db.execute(
+                            insert_stmt(PaymentTransaction)
+                            .values(
+                                order_id=order.id,
+                                gateway_payment_id=payment_id,
+                                status="captured",
+                                amount_paise=paid_amount,
+                            )
+                            .on_conflict_do_nothing(index_elements=["gateway_payment_id"])
+                        )
+                        transaction = (
+                            await db.execute(
+                                select(PaymentTransaction).where(
+                                    PaymentTransaction.gateway_payment_id == payment_id
+                                )
+                            )
+                        ).scalars().first()
                     existing = (
                         await db.execute(
                             select(Refund).where(
@@ -711,6 +792,7 @@ async def process_webhook(
                         db.add(
                             Refund(
                                 order_id=order.id,
+                                transaction_id=transaction.id if transaction else None,
                                 amount_paise=paid_amount,
                                 reason_code="amount_mismatch",
                                 reason_note=(
@@ -728,7 +810,7 @@ async def process_webhook(
                                 order_id=str(order.id),
                                 amount_paise=paid_amount,
                                 purpose=order.purpose,
-                                payment_id=pay_entity.get("id"),
+                                payment_id=payment_id,
                                 gateway_order_id=order_id,
                                 error_message="Amount mismatch — refund queued for finance",
                             )
@@ -868,6 +950,7 @@ async def settle_order_entitlements(
     *,
     actor_id: uuid.UUID | None = None,
     include_unsettled: bool = False,
+    mark_refunded: bool = True,
 ) -> bool:
     """Remove what an order paid for, the moment its refund is issued.
 
@@ -878,6 +961,10 @@ async def settle_order_entitlements(
     path here counts the refund as soon as it exists; the gateway webhook calls
     back with ``include_unsettled=False`` purely as an idempotent safety net for
     rows that somehow reached settlement without passing through this function.
+
+    ``mark_refunded=False`` keeps the order's own status untouched. A mismatch
+    refund is only *accepted* at settlement; the order becomes ``refunded`` when
+    the gateway confirms the money moved, never before.
 
     A partial refund keeps the entitlement (the attendee paid for it and is
     keeping it). Returns True when the order is fully refunded and torn down.
@@ -901,7 +988,8 @@ async def settle_order_entitlements(
         # Partial money back: the entitlement was paid for and is kept.
         return False
 
-    order.status = "refunded"
+    if mark_refunded:
+        order.status = "refunded"
     if order.purpose == "pass" and order.linked_record_id:
         # Legacy rows only. Refunding the money must take the pass back: this
         # direction only ever removes an entitlement, so it is safe on a
@@ -945,6 +1033,8 @@ async def refund_order(
     requested_by_id: uuid.UUID | None = None,
     *,
     execute: bool = True,
+    original_amount_paise: int | None = None,
+    item_id: str | None = None,
 ) -> Refund:
     """The single point where refund money moves.
 
@@ -955,7 +1045,8 @@ async def refund_order(
     other path uses: attendee cancellation, admin force-cancel, event/edition
     cancellation, pass rejection, desk refund and the automatic cascades.
     """
-    if order.status != "paid":
+    is_mismatch = reason_code == "amount_mismatch"
+    if order.status != "paid" and not is_mismatch:
         raise ValidationFailed("Only a paid order can be refunded.")
     if amount_paise <= 0:
         raise ValidationFailed("The refund amount must be greater than zero.")
@@ -972,8 +1063,9 @@ async def refund_order(
             .execution_options(populate_existing=True)
         )
     ).scalars().one()
-    if locked.status != "paid":
+    if locked.status != "paid" and not is_mismatch:
         raise ValidationFailed("Only a paid order can be refunded.")
+    was_fulfilled = locked.status == "paid"
     order = locked
 
     # The cap counts money that is committed or queued. Including "pending"
@@ -986,6 +1078,7 @@ async def refund_order(
             await db.execute(
                 select(func.coalesce(func.sum(Refund.amount_paise), 0)).where(
                     Refund.order_id == order.id,
+                    Refund.reason_code != "amount_mismatch",
                     Refund.status.in_(("pending", "processing", "processed")),
                 )
             )
@@ -1022,7 +1115,7 @@ async def refund_order(
                     )
                 )
             ).scalars().first()
-    if reg_row is not None:
+    if reg_row is not None and not is_mismatch:
         from app.services.college_registrations import (
             _collected_paise,
             _refund_order_ids,
@@ -1034,6 +1127,7 @@ async def refund_order(
                 await db.execute(
                     select(func.coalesce(func.sum(Refund.amount_paise), 0)).where(
                         Refund.order_id.in_(order_ids),
+                        Refund.reason_code != "amount_mismatch",
                         Refund.status.in_(("pending", "processing", "processed")),
                     )
                 )
@@ -1048,15 +1142,16 @@ async def refund_order(
                 "registration is still refundable."
             )
 
-    if amount_paise > remaining and registration_remaining is None:
-        raise ValidationFailed(
-            f"Only INR {remaining / 100:.2f} of this order is still refundable."
-        )
-    if amount_paise > remaining and registration_remaining is not None:
-        # A delta slice can exceed its own order only when the caller asked for
-        # the whole registration; that is handled by the registration-level cap
-        # above, so allow the remainder to be refunded out of the same order.
-        amount_paise = min(amount_paise, remaining)
+    if not is_mismatch:
+        if amount_paise > remaining and registration_remaining is None:
+            raise ValidationFailed(
+                f"Only INR {remaining / 100:.2f} of this order is still refundable."
+            )
+        if amount_paise > remaining and registration_remaining is not None:
+            # A delta slice can exceed its own order only when the caller asked for
+            # the whole registration; that is handled by the registration-level cap
+            # above, so allow the remainder to be refunded out of the same order.
+            amount_paise = min(amount_paise, remaining)
 
     transaction = (
         (
@@ -1078,6 +1173,31 @@ async def refund_order(
             "This order has no captured payment, so it cannot be refunded through the gateway."
         )
 
+    if is_mismatch:
+        # A mismatch order was never fulfilled, so the registration pool (which
+        # is derived from the ordered amount) must not decide the ceiling. The
+        # only money that can go back is what the gateway actually captured on
+        # this payment, minus anything already refunded against it.
+        captured = int(transaction.amount_paise or 0)
+        already_on_payment = int(
+            (
+                await db.execute(
+                    select(func.coalesce(func.sum(Refund.amount_paise), 0)).where(
+                        Refund.transaction_id == transaction.id,
+                        Refund.status.in_(("pending", "processing", "processed")),
+                    )
+                )
+            ).scalars().one()
+            or 0
+        )
+        mismatch_cap = max(0, captured - already_on_payment)
+        if amount_paise > mismatch_cap:
+            raise ValidationFailed(
+                f"Only INR {mismatch_cap / 100:.2f} of this payment is still refundable.",
+                code="REFUND_EXCEEDS_COLLECTED",
+                details={"refundablePaise": mismatch_cap},
+            )
+
     try:
         gateway_id = (
             await asyncio.to_thread(
@@ -1095,6 +1215,13 @@ async def refund_order(
         logger.warning(
             "gateway_refund_failed", order=str(order.id), error=str(exc)[:200]
         )
+        lowered = str(exc).lower()
+        if "insufficient" in lowered or "balance" in lowered:
+            raise AppError(
+                "Razorpay balance is insufficient. Add funds, then retry this refund.",
+                code="REFUND_BALANCE_INSUFFICIENT",
+                status_code=502,
+            ) from exc
         raise AppError(
             "The payment gateway did not accept the refund. Nothing was changed; try again.",
             code="REFUND_GATEWAY_ERROR",
@@ -1139,11 +1266,17 @@ async def refund_order(
         refund.approved_by = requested_by_id
         refund.gateway_refund_id = gateway_id
         refund.processed_at = processed_at
+        if original_amount_paise is not None:
+            refund.original_amount_paise = original_amount_paise
+        if item_id is not None:
+            refund.item_id = item_id
     else:
         refund = Refund(
             order_id=order.id,
             transaction_id=transaction.id if transaction else None,
             amount_paise=amount_paise,
+            original_amount_paise=original_amount_paise or amount_paise,
+            item_id=item_id,
             reason_code=reason_code,
             reason_note=reason_note,
             status=refund_status,
@@ -1178,14 +1311,19 @@ async def refund_order(
     full_refund = order_full_refund
     if registration_remaining is not None:
         full_refund = amount_paise >= registration_remaining
+    if is_mismatch:
+        # The whole captured amount is going back, whatever the ordered amount
+        # or the registration pool says.
+        order_full_refund = True
+        full_refund = True
 
-    if execute and settled_now:
-        # Money moved now (mock/manual settlement): take the entitlement back
-        # with it. ``settle_order_entitlements`` only fires when the order's
-        # whole amount is back, so a partial refund keeps the seat.
-        await settle_order_entitlements(db, order, actor_id=requested_by_id)
-    else:
-        if execute:
+    if execute and not is_mismatch:
+        if settled_now:
+            # Money moved now (mock/manual settlement): take the entitlement back
+            # with it. ``settle_order_entitlements`` only fires when the order's
+            # whole amount is back, so a partial refund keeps the seat.
+            await settle_order_entitlements(db, order, actor_id=requested_by_id)
+        else:
             # A live gateway has accepted the refund. The bank may take days, but
             # the seat, pass and ticket go now: an attendee must never keep using
             # (or keep a resellable seat for) something whose money is on its way
@@ -1195,16 +1333,25 @@ async def refund_order(
                 db, order, actor_id=requested_by_id, include_unsettled=True
             )
 
+    if is_mismatch and refund_status == "processed" and not was_fulfilled:
+        # A mismatch refund only returns stray money. The order is bookkeeping:
+        # mark it refunded when the money is confirmed, but never touch an order
+        # that was legitimately paid (its normal refund path must stay usable).
+        order.status = "refunded"
+
     if not execute:
         # Queued only: no entitlement changes here. The cancellation that asked
         # for this refund already decided what happens to the seat/pass. A
         # convention pass does need the request visible on its own record, or
         # the registration desk keeps showing the pass as if nothing was asked.
-        if order.purpose in (
-            "college_registration",
-            "college_registration_delta",
-            "pass",
-        ) or reg_row is not None:
+        if not is_mismatch and (
+            order.purpose in (
+                "college_registration",
+                "college_registration_delta",
+                "pass",
+            )
+            or reg_row is not None
+        ):
             from app.models.registration import CollegeRegistration
 
             col_reg = reg_row or (
@@ -1221,7 +1368,7 @@ async def refund_order(
         cache_delete_pattern("admin:dashboard:*")
         return refund
 
-    if full_refund:
+    if full_refund and not is_mismatch:
         # The convention pass is sold through a college_registration order.
         # Refunding it has to mirror the registration-desk rejection: the bill
         # stays, but the pass, its ticket and the free included-event selections
@@ -1277,7 +1424,10 @@ async def refund_order(
                     reason="Convention pass refunded",
                     actor_id=requested_by_id,
                 )
-    elif order.purpose in ("college_registration", "college_registration_delta"):
+    elif not is_mismatch and order.purpose in (
+        "college_registration",
+        "college_registration_delta",
+    ):
         # Partial refund: record it on the pass so the desk can see how much has
         # gone back and finish the rest later. The pass itself stays valid (the
         # attendee kept the entitlement they were not refunded for).
@@ -1291,7 +1441,9 @@ async def refund_order(
             )
         ).scalars().first()
         if col_reg is not None:
-            col_reg.refund_status = "completed" if settled_now else "processing"
+            col_reg.refund_status = (
+                "partially_refunded" if settled_now else "processing"
+            )
             col_reg.refund_amount_paise = int(refunded_total)
             col_reg.refund_id = refund.id
 

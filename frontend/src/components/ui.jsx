@@ -5,7 +5,6 @@ import {
   AlertTitle,
   Box,
   Button as MuiButton,
-  Chip,
   CircularProgress,
   Dialog,
   DialogContent,
@@ -189,8 +188,7 @@ const PanelSurface = styled(Paper)(({ theme }) => ({
   border: `1px solid ${theme.palette.divider}`,
   borderRadius: 18,
   backgroundColor: theme.palette.background.paper,
-  backgroundImage:
-    'radial-gradient(circle at 100% 0%, rgba(124, 92, 255, 0.09), transparent 45%)',
+  backgroundImage: 'none',
   boxShadow: '0 1px 0 rgba(255,255,255,0.03) inset',
   overflow: 'hidden',
 }));
@@ -256,34 +254,17 @@ export function Stat({ label, value, note, tone = '' }) {
   );
 }
 
-const BADGE_TONES = {
-  good: { color: '#3ddc97', bg: 'rgba(61, 220, 151, 0.12)', border: 'rgba(61, 220, 151, 0.32)' },
-  warn: { color: '#fbbf24', bg: 'rgba(251, 191, 36, 0.12)', border: 'rgba(251, 191, 36, 0.32)' },
-  bad: { color: '#f87171', bg: 'rgba(248, 113, 113, 0.12)', border: 'rgba(248, 113, 113, 0.32)' },
-  accent: { color: '#a58cff', bg: 'rgba(124, 92, 255, 0.16)', border: 'rgba(124, 92, 255, 0.38)' },
-  muted: { color: '#93a4c6', bg: 'rgba(148, 170, 205, 0.08)', border: 'rgba(148, 170, 205, 0.24)' },
-  neutral: { color: '#cbd5e1', bg: 'rgba(255, 255, 255, 0.05)', border: 'rgba(148, 170, 205, 0.26)' },
-};
-
+/**
+ * One badge for the whole product.
+ *
+ * These used to be MUI Chips carrying their own neon colours (green paid,
+ * amber pending, purple accent), which is why the portal read as a different
+ * app from the rest of the site. The chip is gone: the badges are the shared
+ * `.badge` hairline style now — muted ink, 5px radius, gold for accent.
+ */
 export function Badge({ tone = 'neutral', children }) {
-  const style = BADGE_TONES[tone] || BADGE_TONES.neutral;
-  return (
-    <Chip
-      size="small"
-      variant="outlined"
-      label={children}
-      sx={{
-        color: style.color,
-        backgroundColor: style.bg,
-        borderColor: style.border,
-        textTransform: 'uppercase',
-        letterSpacing: '0.06em',
-        fontSize: '0.65rem',
-        height: 22,
-        '& .MuiChip-label': { px: 1.1 },
-      }}
-    />
-  );
+  const cls = ['badge', tone === 'neutral' ? '' : tone].filter(Boolean).join(' ');
+  return <span className={cls}>{children}</span>;
 }
 
 export function StatusBadge({ status }) {
@@ -357,6 +338,7 @@ export function ErrorBox({ error, onRetry, title = 'That did not load' }) {
 export function Empty({ title = 'Nothing here yet', desc, children }) {
   return (
     <Box
+      className="empty"
       sx={{
         display: 'flex',
         flexDirection: 'column',
@@ -366,9 +348,9 @@ export function Empty({ title = 'Nothing here yet', desc, children }) {
         px: 2.5,
         py: 4,
         borderRadius: 3,
-        border: '1px dashed',
-        borderColor: 'divider',
-        backgroundColor: 'rgba(255,255,255,0.015)',
+        border: '1px solid',
+        borderColor: 'rgba(255,255,255,0.075)',
+        backgroundColor: 'transparent',
         color: 'text.secondary',
       }}
     >
@@ -744,6 +726,7 @@ export function Sheet({
   onClose,
   children,
   wide = false,
+  paperWidth,
   eyebrow = 'ADMIN ACTION',
   message = null,
 }) {
@@ -936,7 +919,7 @@ export function Sheet({
         paper: {
           className: `sheet ${wide ? 'is-wide' : ''}`.trim(),
           sx: {
-            width: wide ? 900 : 620,
+            width: paperWidth ?? (wide ? 900 : 620),
             maxWidth: 'calc(100vw - 28px)',
             maxHeight: 'calc(100vh - 64px)',
             border: '1px solid',

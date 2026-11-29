@@ -558,3 +558,314 @@
     animation: none !important;
   }
 }
+
+/* ==========================================================================
+   PORTAL NAVBAR
+   Inside /portal the top bar carries the participant modules instead of the
+   public links, and phones get a one-tap rail of the same modules under it.
+   ========================================================================== */
+
+/* Desktop: the six portal labels are shorter than the public ones, so the
+   plate can sit a little narrower and stay centred. */
+.nav.is-portal .nav-bar {
+  width: min(56vw, 900px);
+}
+
+/* Inside the portal the plate carries the participant modules, and the
+   marketing CTA steps aside: they already hold a pass. */
+.nav.is-portal .nav-cta-pass {
+  display: none;
+}
+
+/* ==========================================================================
+   ACCOUNT — avatar in the top-right, details in a panel
+   Same glyph/portrait as the portal sidebar, so "you" looks identical in both
+   places. Sign out sits at the bottom of the panel, never as a stray CTA.
+   ========================================================================== */
+
+.nav-account {
+  position: relative;
+  display: inline-flex;
+}
+
+/* Phones: identity and menu sit side by side on the right edge, instead of
+   the avatar floating in the middle of the bar. */
+@media (max-width: 899px) {
+  .nav.is-portal .nav-account {
+    margin-left: auto;
+  }
+}
+
+.nav-avatar {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    border-color 0.18s ease,
+    background-color 0.18s ease,
+    transform 0.18s ease;
+}
+
+.nav-avatar:hover {
+  border-color: rgba(212, 175, 55, 0.5);
+  background: rgba(212, 175, 55, 0.08);
+}
+
+.nav-avatar:active {
+  transform: scale(0.96);
+}
+
+.nav-avatar:focus-visible {
+  outline: 2px solid var(--nav-accent);
+  outline-offset: 3px;
+}
+
+.nav-avatar-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: contain;
+  padding: 3px;
+}
+
+.nav-avatar-img.is-portrait {
+  object-fit: cover;
+  padding: 0;
+  background: none;
+}
+
+/* ---- panel --------------------------------------------------------------
+   Solid surface, hairline border, one quiet separator. No gradients, no glow,
+   no backdrop blur: the menu should read as paper over the page, not neon. */
+
+.nav-account-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 95;
+  width: min(320px, calc(100vw - 24px));
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  background: #0b1017;
+  box-shadow:
+    0 20px 44px -22px rgba(0, 0, 0, 0.86),
+    0 2px 6px -3px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  animation: nav-panel-in 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes nav-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.nav-account-identity {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 10px 12px;
+}
+
+.nav-account-photo {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  overflow: hidden;
+  border-radius: 50%;
+  border: 1px solid rgba(212, 175, 55, 0.28);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.nav-account-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 5px;
+}
+
+.nav-account-photo.is-portrait img {
+  object-fit: cover;
+  padding: 0;
+}
+
+.nav-account-facts {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.nav-account-facts b {
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: 0.005em;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-account-facts > span {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.5);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The portal marks status with a small gold diamond and mono caps, not a pill.
+   Reusing that language keeps the panel in the same family as the sidebar. */
+.nav-account-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  line-height: 1;
+  text-transform: uppercase;
+  color: #d4af37;
+}
+
+.nav-account-role::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  flex: none;
+  background: #d4af37;
+  transform: rotate(45deg);
+}
+
+.nav-account-list {
+  display: grid;
+  gap: 1px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.nav-account-item {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 14px;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  margin: 0;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: rgba(255, 255, 255, 0.84) !important;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.nav-account-item > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-account-item > svg:first-child {
+  color: rgba(255, 255, 255, 0.44);
+}
+
+.nav-account-item > svg:last-child {
+  justify-self: end;
+  color: rgba(255, 255, 255, 0.24);
+  transition: color 0.14s ease;
+}
+
+.nav-account-item:hover {
+  background: rgba(255, 255, 255, 0.055);
+  color: #ffffff !important;
+}
+
+.nav-account-item:hover > svg:first-child,
+.nav-account-item:hover > svg:last-child {
+  color: rgba(212, 175, 55, 0.9);
+}
+
+.nav-account-item:focus-visible {
+  outline: 2px solid rgba(212, 175, 55, 0.7);
+  outline-offset: -2px;
+}
+
+.nav-account-foot {
+  display: grid;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.nav-account-item.is-danger,
+.nav-account-item.is-danger > svg:first-child {
+  color: #e9a4a9;
+}
+
+.nav-account-item.is-danger:hover {
+  background: rgba(244, 63, 94, 0.1);
+  color: #fecdd3 !important;
+}
+
+.nav-account-item.is-danger:hover > svg:first-child {
+  color: #fecdd3;
+}
+
+@media (max-width: 899px) {
+  .nav.is-portal {
+    margin-bottom: 0 !important;
+    padding-bottom: 10px !important;
+    background: rgba(8, 12, 22, 0.94) !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  }
+
+  .nav-avatar {
+    width: 42px;
+    height: 42px;
+  }
+
+  /* Anchored card, never clipped by the sticky bar, scrolls if it must. */
+  .nav-account-panel {
+    position: fixed;
+    top: calc(env(safe-area-inset-top, 0px) + 66px);
+    right: 12px;
+    left: auto;
+    width: min(340px, calc(100vw - 24px));
+    max-height: calc(100dvh - 92px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .nav-account-item {
+    min-height: 48px;
+    font-size: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-account-panel {
+    animation: none;
+  }
+}

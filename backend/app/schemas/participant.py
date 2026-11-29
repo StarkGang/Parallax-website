@@ -98,6 +98,22 @@ class RegistrationView(CamelModel):
     billable: bool = False
     billing_role: str = "self"
     payer_user_id: uuid.UUID | None = None
+    # Cancellation request state: the last request for this seat and whether the
+    # server would accept a new one right now. The UI renders this, never its
+    # own permission check.
+    cancellation_request: dict | None = None
+    can_request_cancellation: bool = False
+    cancellation_block_reason: str | None = None
+
+
+class CancellationRequestCreate(StrictCamelModel):
+    """A participant asking the desk to cancel one seat.
+
+    The reason is required and long enough to be useful to the desk; a bare
+    "cancel" tells the reviewer nothing.
+    """
+
+    reason: str = Field(min_length=10, max_length=2000)
 
 
 class TeamMemberView(CamelModel):
@@ -224,6 +240,7 @@ __all__ = [
     "PassView",
     "SelectionUpdate",
     "AddonRequest",
+    "CancellationRequestCreate",
     "RegistrationView",
     "TeamMemberView",
     "TeamView",

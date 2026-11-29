@@ -17,6 +17,7 @@ from app.models.commerce import (
     TeamMember,
     Ticket,
 )
+from app.models.cancellation import CancellationRequest
 from app.models.credential import CustomCredential
 from app.models.edition import (
     Announcement,
@@ -82,5 +83,6 @@ __all__ = [
     "RegistrationDocument",
     "RegistrationCategoryChange",
     "RegistrationNotification",
+    "CancellationRequest",
     "CustomCredential",
 ]

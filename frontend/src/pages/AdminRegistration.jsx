@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import '../styles/admin-ui.css';
+import { HoldToConfirm } from '../components/HoldToConfirm.jsx';
 import {
   AlertTriangle,
   BadgeCheck,
@@ -64,6 +65,14 @@ const REJECTION_REASONS = [
   ['other', 'Other (custom explanation)'],
 ];
 
+const REFUND_REASONS = [
+  ['duplicate', 'Duplicate payment'],
+  ['event_cancelled', 'Event / convention cancelled'],
+  ['customer_request', 'Customer request'],
+  ['invalid_proof', 'Invalid credentials'],
+  ['other', 'Other'],
+];
+
 const DOC_OPTIONS = [
   ['college_id', 'College / University ID card'],
   ['iste_card', 'ISTE Membership Card'],
@@ -81,6 +90,7 @@ const STATE_LABELS = {
   refund_failed: 'Refund failed',
   refunded: 'Refunded',
   partially_refunded: 'Partially refunded',
+  cancelled_partial_refund: 'Cancelled (partial refund)',
 };
 
 const REFUND_LABELS = {
@@ -95,7 +105,7 @@ const REFUND_LABELS = {
 
 function tone(value) {
   if (['approved', 'paid', 'completed', 'refunded'].includes(value)) return 'good';
-  if (['rejected', 'failed', 'refund_pending', 'refund_failed'].includes(value)) return 'bad';
+  if (['rejected', 'failed', 'refund_pending', 'refund_failed', 'cancelled_partial_refund'].includes(value)) return 'bad';
   if (['partially_refunded'].includes(value)) return 'warn';
   if (
     [
@@ -338,6 +348,7 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
     initiateRefund: true,
     refundEvents: true,
     refundAmount: '',
+    refundStay: null,
   });
   const [docForm, setDocForm] = useState({
     documents: ['college_id'],
@@ -364,6 +375,11 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
     amount: '',
     note: '',
     reference: '',
+    refundStay: null,
+    reasonCode: 'customer_request',
+    cancelRegistration: false,
+    itemId: null,
+    idempotencyKey: null,
   });
   // In-page document viewer: the review sheet stays mounted underneath, so
   // closing the viewer never loses the admin's position or unsaved notes.
@@ -490,9 +506,11 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
             rejectForm.initiateRefund && rejectForm.refundAmount !== ''
               ? paise(rejectForm.refundAmount)
               : null,
+          refundStay:
+            rejectForm.refundStay === null ? null : Boolean(rejectForm.refundStay),
         }),
       rejectForm.initiateRefund
-        ? 'Registration rejected. The pass is revoked and the reason is shown to the participant. A refund was queued for the finance desk. Use "Request documents" to ask for corrected files.'
+        ? 'Registration rejected. The pass is revoked and the reason is shown to the participant. A refund was sent to the finance desk. Use "Request documents" to ask for corrected files.'
         : 'Registration rejected. The pass is revoked and the reason is shown to the participant. Use "Request documents" to ask for corrected files.',
     );
 
@@ -557,6 +575,11 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
           amountPaise: refundForm.amount ? paise(refundForm.amount) : null,
           note: refundForm.note || null,
           gatewayRefundId: refundForm.reference || null,
+          refundStay: refundForm.refundStay === null ? null : Boolean(refundForm.refundStay),
+          reasonCode: refundForm.reasonCode || undefined,
+          idempotencyKey: refundForm.idempotencyKey || undefined,
+          cancelRegistration: refundForm.cancelRegistration,
+          itemId: refundForm.itemId || null,
         }),
       'Refund status updated and audited.',
     );
@@ -565,14 +588,102 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
   const canApprove =
     data.paymentStatus === 'paid' &&
     data.verificationStatus !== 'approved' &&
-    data.refundStatus !== 'completed';
+    data.rejectionCode !== 'cancelled_partial_refund' &&
+    data.refundStatus !== 'completed' &&
+    data.refundStatus !== 'partially_refunded';
   const refundablePaise =
     data.refundablePaise ??
     Math.max(0, (data.feePaise + (data.additionalPaidPaise || 0)) - (data.refundAmountPaise || 0));
+  // Stay breakdown for the reject/refund dialogs. The edition policy decides
+  // the default; the desk can override it for a single case.
+  const stayFeePaise = data.stayFeePaise || 0;
+  const policyStayRefundable = data.stayPolicy?.refundable !== false;
+  const passFeePaise = (data.feePaise || 0) + (data.additionalPaidPaise || 0);
+  // Refundable total for the reject dialog, adjusted by the per-case stay
+  // choice so the number the admin sees matches what will be queued.
+  const rejectRefundablePaise = (() => {
+    let amount = refundablePaise;
+    if (rejectForm.refundStay === true && !policyStayRefundable) amount += stayFeePaise;
+    else if (rejectForm.refundStay === false && policyStayRefundable)
+      amount = Math.max(0, amount - stayFeePaise);
+    return amount;
+  })();
   const hasInFlightRefund = Boolean(
     data.refund && ['pending', 'processing', 'failed'].includes(data.refund.status),
   );
+  // Refundable total for the finance dialog, adjusted by the per-case stay
+  // choice so the ceiling shown matches what the server will accept.
+  const refundCeilingPaise = (() => {
+    let amount = refundablePaise;
+    if (refundForm.refundStay === true && !policyStayRefundable) amount += stayFeePaise;
+    else if (refundForm.refundStay === false && policyStayRefundable)
+      amount = Math.max(0, amount - stayFeePaise);
+    return amount;
+  })();
+  const policyCeilingPaise = data.money?.policyRefundablePaise ?? refundablePaise;
   const canRefund = (data.paymentStatus === 'paid' && refundablePaise > 0) || hasInFlightRefund;
+  // Money-at-a-glance figures for the dashboard card.
+  const totalPaidPaise =
+    (data.feePaise || 0) + (data.additionalPaidPaise || 0) + (data.stayFeePaise || 0);
+  const refundedPaise = data.refundAmountPaise || 0;
+  const refundPct =
+    totalPaidPaise > 0 ? Math.min(100, Math.round((refundedPaise / totalPaidPaise) * 100)) : 0;
+  const addonsPaise = data.additionalPaidPaise || 0;
+  // Plain-language "what is happening" for the current refund status.
+  const refundStatusText = (() => {
+    switch (data.refundStatus) {
+      case 'completed':
+        return 'Money has been returned to the participant. This registration is fully refunded.';
+      case 'partially_refunded':
+        return 'Part of the money has been returned. The pass and seats stay active for the rest.';
+      case 'processing':
+        return 'The gateway is processing the refund. The pass and seats are already cancelled.';
+      case 'initiated':
+        return 'Refund requested. Finance reviews it and pays it out.';
+      case 'failed':
+        return 'The refund failed and needs attention. Check the reference and retry.';
+      default:
+        return data.paymentStatus === 'paid'
+          ? 'No refund started yet. You can refund some or all of the paid amount.'
+          : 'No payment captured, so there is nothing to refund.';
+    }
+  })();
+  // Why the money is being returned: the recorded refund reason, else the
+  // rejection reason, else a clear placeholder.
+  const refundReasonText =
+    data.refund?.reasonNote ||
+    data.refund?.reasonCode ||
+    data.rejectionReason ||
+    'No reason recorded yet.';
+  // Source-of-truth money figures from the server (order + refund ledger).
+  const m = data.money || {
+    chargedPaise: totalPaidPaise,
+    passPaise: data.feePaise || 0,
+    addonsPaise: addonsPaise,
+    stayPaise: stayFeePaise,
+    platformFeePaise: data.order?.platformFeePaise || 0,
+    refundedPaise: refundedPaise,
+    refundablePaise: refundablePaise,
+    netRetainedPaise: Math.max(0, totalPaidPaise - refundedPaise),
+  };
+  const paymentChip =
+    m.chargedPaise <= 0
+      ? 'Unpaid'
+      : m.refundedPaise <= 0
+        ? 'Paid'
+        : m.refundablePaise <= 0
+          ? 'Fully refunded'
+          : 'Partially refunded';
+  const isCancelled = data.rejectionCode === 'cancelled_partial_refund';
+  const passChip =
+    data.paymentStatus === 'refunded' || data.refundStatus === 'completed' ? 'Revoked' : 'Active';
+  const stayChip = !data.needsAccommodation
+    ? 'Not requested'
+    : data.paymentStatus === 'refunded'
+      ? 'Released'
+      : data.paymentStatus === 'paid'
+        ? 'Confirmed'
+        : 'Held';
 
   const openRefundDialog = () => {
     const canInitiateMore = (!data.refund || data.refund.status === 'processed') && refundablePaise > 0;
@@ -586,8 +697,21 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
       amount: canInitiateMore ? String(rupees(refundablePaise)) : '',
       note: '',
       reference: '',
+      refundStay: policyStayRefundable,
+      reasonCode: 'customer_request',
+      idempotencyKey:
+        typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `r-${Date.now()}`,
     });
     setDialog('refund');
+  };
+
+  const openRejectDialog = () => {
+    setRejectForm((form) => ({
+      ...form,
+      refundAmount: '',
+      refundStay: policyStayRefundable,
+    }));
+    setDialog('reject');
   };
 
   return (
@@ -637,22 +761,88 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
         </InlineMessage>
       ) : null}
 
+      <Panel className="reg-money-card">
+        <div className="reg-money-top">
+          <div>
+            <Eyebrow>MONEY AT A GLANCE</Eyebrow>
+            <div className="reg-money-total">{money(m.chargedPaise)}</div>
+            <div className="muted" style={{ fontSize: 12 }}>
+              Charged (customer paid)
+              {data.paidAt ? ` · ${dateTime(data.paidAt)}` : ''}
+            </div>
+          </div>
+          <div className="reg-money-badges">
+            <span className="reg-chip">{paymentChip}</span>
+            <span className={`reg-chip ${passChip === 'Revoked' ? 'is-bad' : 'is-ok'}`}>
+              Pass: {passChip}
+            </span>
+            {data.needsAccommodation ? (
+              <span className="reg-chip">{`Stay: ${stayChip}`}</span>
+            ) : null}
+          </div>
+        </div>
+        {m.chargedPaise > 0 ? (
+          <div className="reg-money-bar" title={`${refundPct}% refunded`}>
+            <span style={{ width: `${refundPct}%` }} />
+          </div>
+        ) : null}
+        <div className="reg-money-breakdown">
+          <div>
+            <span>Pass</span>
+            <b>{money(m.passPaise)}</b>
+          </div>
+          {m.addonsPaise > 0 ? (
+            <div>
+              <span>Add-ons</span>
+              <b>{money(m.addonsPaise)}</b>
+            </div>
+          ) : null}
+          {m.stayPaise > 0 ? (
+            <div>
+              <span>Stay</span>
+              <b>{money(m.stayPaise)}</b>
+            </div>
+          ) : null}
+          {m.platformFeePaise > 0 ? (
+            <div>
+              <span>Platform fee (non-refundable)</span>
+              <b>{money(m.platformFeePaise)}</b>
+            </div>
+          ) : null}
+          <div className="is-total">
+            <span>Charged</span>
+            <b>{money(m.chargedPaise)}</b>
+          </div>
+          <div>
+            <span>Refunded so far</span>
+            <b>{money(m.refundedPaise)}</b>
+          </div>
+          <div className="is-total">
+            <span>Refundable remaining</span>
+            <b>{money(m.refundablePaise)}</b>
+          </div>
+          <div>
+            <span>Net retained</span>
+            <b>{money(m.netRetainedPaise)}</b>
+          </div>
+        </div>
+        <p className="reg-money-note">
+          Platform fee is retained on refunds.
+          {paymentChip === 'Partially refunded' ? ' Partial refund, pass stays active.' : ''}
+        </p>
+      </Panel>
+
       <div className="reg-status-grid">
         <Stat label="Category" value={data.category?.name || '-'} note={data.category?.code} />
         <Stat
-          label="Fee"
-          value={money(data.feePaise + (data.additionalPaidPaise || 0))}
-          note={`Base ${money(data.feePaise)}`}
+          label="Verification"
+          value={STATE_LABELS[data.verificationStatus] || data.verificationStatus}
+          note={data.decidedAt ? dateTime(data.decidedAt) : 'Awaiting review'}
         />
         <Stat
           label="Transaction"
           value={data.transactionId ? 'Recorded' : 'None'}
           note={data.transactionId || 'No payment yet'}
-        />
-        <Stat
-          label="Verification"
-          value={STATE_LABELS[data.verificationStatus] || data.verificationStatus}
-          note={data.decidedAt ? dateTime(data.decidedAt) : 'Awaiting review'}
         />
       </div>
 
@@ -688,6 +878,10 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
             <b>{data.resubmissionCount || 0}</b>
           </div>
           <div className="detail-row">
+            <span>Hostel stay</span>
+            <b>{data.needsAccommodation ? 'Needed' : 'Not needed'}</b>
+          </div>
+          <div className="detail-row">
             <span>Desk deadline</span>
             <b>
               {data.compliance?.deadlineAt
@@ -703,14 +897,10 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
           </div>
         </Panel>
         <Panel>
-          <Eyebrow>PAYMENT</Eyebrow>
+          <Eyebrow>PAYMENT DETAILS</Eyebrow>
           <div className="detail-row">
             <span>Status</span>
             <b>{data.paymentStatus}</b>
-          </div>
-          <div className="detail-row">
-            <span>Amount</span>
-            <b>{money(data.feePaise + (data.additionalPaidPaise || 0))}</b>
           </div>
           <div className="detail-row">
             <span>Transaction ID</span>
@@ -813,8 +1003,9 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
         <Panel>
           <Eyebrow>DECISION</Eyebrow>
           <p className="muted">
-            Approval requires a successful payment and all mandatory documents. Rejection always
-            records a reason and notifies the participant.
+            Approve needs a successful payment and all mandatory documents. Rejecting cancels the
+            pass and can refund the money — you choose the amount and whether to include the hostel
+            stay on the next screen.
           </p>
           <Field label="Verification note (optional)">
             <textarea
@@ -835,11 +1026,11 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
             </Button>
             <Button
               variant="danger"
-              onClick={() => setDialog('reject')}
+              onClick={openRejectDialog}
               disabled={Boolean(busy) || data.verificationStatus === 'approved'}
               icon={X}
             >
-              Reject
+              Reject &amp; cancel
             </Button>
             <Button
               variant="warning"
@@ -856,43 +1047,160 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
         </Panel>
       </div>
 
-      <Panel>
+      <Panel className="reg-refund-card">
         <div className="panel-head-row">
           <div>
-            <Eyebrow>REFUND WORKFLOW</Eyebrow>
+            <Eyebrow>REFUND CENTRE</Eyebrow>
             <p className="muted">
-              Refund status is separate from verification. Nothing is marked complete until the
-              gateway or finance desk confirms it.
+              Refunds are tracked separately from verification. Money only moves when the gateway
+              or finance desk confirms it — nothing is marked complete automatically.
             </p>
           </div>
           <Pill value={data.refundStatus} labels={REFUND_LABELS} />
         </div>
+
+        <div className="reg-refund-for">
+          <div>
+            <span>Refund for</span>
+            <b>{data.fullName}</b>
+            <small>
+              {data.registrationNumber || 'Payment pending'} · {data.email}
+            </small>
+            <small>{data.collegeName}</small>
+          </div>
+          <div className="reg-refund-why">
+            <span>Why</span>
+            <b>{refundReasonText}</b>
+          </div>
+        </div>
+
+        <div className="reg-money-breakdown">
+          <div>
+            <span>Pass fee</span>
+            <b>{money(passFeePaise)}</b>
+          </div>
+          {addonsPaise > 0 ? (
+            <div>
+              <span>Paid add-ons</span>
+              <b>{money(addonsPaise)}</b>
+            </div>
+          ) : null}
+          {stayFeePaise > 0 ? (
+            <div>
+              <span>Hostel stay</span>
+              <b>{money(stayFeePaise)}</b>
+            </div>
+          ) : null}
+          <div className="is-total">
+            <span>Total paid</span>
+            <b>{money(totalPaidPaise)}</b>
+          </div>
+          <div>
+            <span>Already refunded</span>
+            <b>{money(refundedPaise)}</b>
+          </div>
+          {(m.amountMismatchPaise || 0) > 0 ? (
+            <div>
+              <span>Amount mismatch refund</span>
+              <b>{money(m.amountMismatchPaise)}</b>
+            </div>
+          ) : null}
+          {m.adjustmentPaise ? (
+            <div>
+              <span>Category change adjustment</span>
+              <b>{money(m.adjustmentPaise)}</b>
+            </div>
+          ) : null}
+          {(m.cancellationFeeRetainedPaise || 0) > 0 ? (
+            <div>
+              <span>Cancellation fee retained</span>
+              <b>{money(m.cancellationFeeRetainedPaise)}</b>
+            </div>
+          ) : null}
+          {(m.partialSettlementRetainedPaise || 0) > 0 ? (
+            <div>
+              <span>Partial settlement retained</span>
+              <b>{money(m.partialSettlementRetainedPaise)}</b>
+            </div>
+          ) : null}
+          {isCancelled && m.refundStatus === 'failed' ? (
+            <div className="is-total">
+              <span>Refund failed</span>
+              <b>Retry pending</b>
+            </div>
+          ) : null}
+          <div className="is-total">
+            <span>Refundable now</span>
+            <b>{money(refundablePaise)}</b>
+          </div>
+        </div>
+
+        <div className="reg-refund-status-text">{refundStatusText}</div>
+
         {data.refund ? (
-          <div className="reg-status-grid">
-            <Stat
-              label="Refund amount"
-              value={money(data.refund.amountPaise)}
-              note={data.refund.reasonCode}
-            />
-            <Stat
-              label="Gateway / reference"
-              value={data.refund.gatewayRefundId || 'Not yet provided'}
-            />
-            <Stat label="Status" value={REFUND_LABELS[data.refund.status] || data.refund.status} />
-            <Stat
-              label="Updated"
-              value={
-                data.refund.processedAt
-                  ? dateTime(data.refund.processedAt)
-                  : dateTime(data.refund.createdAt)
-              }
-            />
+          <div className="reg-refund-timeline">
+            {[
+              ['initiated', 'Requested', data.refund.createdAt],
+              ['processing', 'Processing', data.refund.status === 'processing' ? data.refund.createdAt : null],
+              ['processed', 'Completed', data.refund.processedAt],
+            ].map(([key, label, at], index) => {
+              const statusIndex =
+                data.refund.status === 'processed'
+                  ? 2
+                  : data.refund.status === 'processing'
+                    ? 1
+                    : 0;
+              const done = index <= statusIndex;
+              return (
+                <div className={`reg-refund-step ${done ? 'is-done' : ''}`} key={key}>
+                  <span className="reg-refund-dot" />
+                  <div>
+                    <b>{label}</b>
+                    <small>{at ? dateTime(at) : done ? '' : 'Pending'}</small>
+                  </div>
+                </div>
+              );
+            })}
+            <div className="reg-refund-meta">
+              <span>Amount {money(data.refund.amountPaise)}</span>
+              {data.refund.gatewayRefundId ? (
+                <span>Ref {data.refund.gatewayRefundId}</span>
+              ) : null}
+            </div>
           </div>
         ) : null}
+
+        {data.refunds?.length ? (
+          <div className="reg-refund-history">
+            <div className="reg-refund-history-head">
+              <span>Date</span>
+              <span>Amount</span>
+              <span>Reason</span>
+              <span>Order</span>
+              <span>Status</span>
+            </div>
+            {data.refunds.map((r) => (
+              <div className="reg-refund-history-row" key={r.id}>
+                <span>{dateTime(r.createdAt)}<small>{r.processedAt ? `settled ${dateTime(r.processedAt)}` : ''}</small></span>
+                <span>{money(r.amountPaise)}</span>
+                <span>
+                  {r.reasonNote || r.reasonCode || '—'}
+                  {r.itemId ? <small> · {r.itemId}</small> : null}
+                </span>
+                <span className="mono-note">{r.orderId ? `${r.orderId.slice(0, 8)}…` : '—'}</span>
+                <span>
+                  <Pill value={r.status} labels={REFUND_LABELS} />
+                  {r.gatewayRefundId ? <small className="mono-note">{r.gatewayRefundId}</small> : null}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
         {canRefund ? (
           <div className="banner-actions">
             <Button variant="warning" onClick={openRefundDialog} icon={Wallet}>
-              {hasInFlightRefund ? 'Update refund' : 'Initiate refund'}
+              {hasInFlightRefund ? 'Update refund' : 'Refund money'}
             </Button>
           </div>
         ) : data.paymentStatus === 'refunded' || (data.refundStatus === 'completed' && refundablePaise <= 0) ? (
@@ -1077,7 +1385,7 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
 
       <Sheet
         open={dialog === 'reject'}
-        title="Reject registration"
+        title="Reject & cancel registration"
         message={message}
         onClose={() => setDialog(null)}
       >
@@ -1088,6 +1396,21 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
             reject();
           }}
         >
+          <div className="reg-refund-for">
+            <div>
+              <span>Registration</span>
+              <b>{data.fullName}</b>
+              <small>
+                {data.registrationNumber || 'Payment pending'} · {data.email}
+              </small>
+              <small>{money(totalPaidPaise)} paid</small>
+            </div>
+            <div className="reg-refund-why">
+              <span>Effect</span>
+              <b>Cancels the pass &amp; QR ticket</b>
+              <small>Releases event seats and team seats.</small>
+            </div>
+          </div>
           <InlineMessage tone="warn">
             Rejecting cancels the convention pass, revokes its QR ticket, releases all booked event
             seats, and queues refunds for any paid add-on bookings. If the participant leads any
@@ -1146,21 +1469,58 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
             </span>
           </label>
           {rejectForm.initiateRefund ? (
-            <Field
-              label="Pass refund amount (₹, blank = full)"
-              hint="Leave blank to refund everything still refundable, or enter a smaller amount for a partial refund."
-            >
-              <input
-                type="number"
-                min="1"
-                step="1"
-                value={rejectForm.refundAmount}
-                placeholder="Full refund"
-                onChange={(event) =>
-                  setRejectForm({ ...rejectForm, refundAmount: event.target.value })
-                }
-              />
-            </Field>
+            <>
+              <div className="reg-money-breakdown">
+                <div>
+                  <span>Pass fee</span>
+                  <b>{money(passFeePaise)}</b>
+                </div>
+                {stayFeePaise > 0 ? (
+                  <div>
+                    <span>Hostel stay</span>
+                    <b>{money(stayFeePaise)}</b>
+                  </div>
+                ) : null}
+                <div className="is-total">
+                  <span>Refundable now</span>
+                  <b>{money(rejectRefundablePaise)}</b>
+                </div>
+              </div>
+              {stayFeePaise > 0 ? (
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(rejectForm.refundStay)}
+                    onChange={(event) =>
+                      setRejectForm({ ...rejectForm, refundStay: event.target.checked })
+                    }
+                  />
+                  <span>
+                    Also refund the hostel stay ({money(stayFeePaise)})
+                    <small>
+                      {policyStayRefundable
+                        ? 'Included by the edition policy. Uncheck to keep the stay money with the organisers.'
+                        : 'The edition policy keeps the stay money. Check to return it for this case.'}
+                    </small>
+                  </span>
+                </label>
+              ) : null}
+              <Field
+                label="Pass refund amount (₹, blank = full)"
+                hint="Leave blank to refund the full amount shown above, or enter a smaller amount for a partial refund."
+              >
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={rejectForm.refundAmount}
+                  placeholder="Full refund"
+                  onChange={(event) =>
+                    setRejectForm({ ...rejectForm, refundAmount: event.target.value })
+                  }
+                />
+              </Field>
+            </>
           ) : null}
           <label className="check-row">
             <input
@@ -1181,14 +1541,19 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
             <Button variant="ghost" onClick={() => setDialog(null)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy === 'reject'} icon={X}>
-              {busy === 'reject' ? 'Rejecting' : 'Reject registration'}
-            </Button>
+            <HoldToConfirm
+              variant="danger"
+              duration={1800}
+              loading={busy === 'reject'}
+              onConfirm={reject}
+            >
+              {busy === 'reject' ? 'Rejecting' : 'Hold to reject registration'}
+            </HoldToConfirm>
           </div>
           <p className="muted" style={{ fontSize: '12px', marginTop: '8px' }}>
             Rejection is final for the participant. To request corrected documents with a
             resubmission window, use &ldquo;Request documents&rdquo; instead. A refund, if
-            selected, is queued for the finance desk. No refund time is promised here.
+            selected, goes to the finance desk for processing; finance confirms the payout date.
           </p>
         </form>
       </Sheet>
@@ -1280,7 +1645,7 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
 
       <Sheet
         open={dialog === 'refund'}
-        title="Refund workflow"
+        title="Refund money"
         message={message}
         onClose={() => setDialog(null)}
       >
@@ -1292,22 +1657,22 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
           }}
         >
           <InlineMessage tone="info">
-            A refund is never reported complete automatically. “Completed” requires the Razorpay
-            refund ID or a manual transfer reference (UTR).
+            Refunds are never marked complete automatically. “Completed” needs the Razorpay refund
+            ID or a manual transfer reference (UTR).
           </InlineMessage>
-          <Field label="Action">
+          <Field label="What do you want to do?">
             <select
               value={refundForm.action}
               onChange={(event) => setRefundForm({ ...refundForm, action: event.target.value })}
             >
               {(!data.refund || data.refund.status === 'processed') && refundablePaise > 0 ? (
-                <option value="initiate">Initiate refund</option>
+                <option value="initiate">Refund money now</option>
               ) : null}
               {data.refund && data.refund.status !== 'processed' ? (
                 <>
-                  <option value="processing">Mark processing</option>
-                  <option value="completed">Confirm completed</option>
-                  <option value="failed">Mark failed</option>
+                  <option value="processing">Mark as processing</option>
+                  <option value="completed">Confirm money returned</option>
+                  <option value="failed">Mark as failed</option>
                   {data.refund.status === 'failed' ? (
                     <option value="retry">Retry failed refund</option>
                   ) : null}
@@ -1315,20 +1680,189 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
               ) : null}
             </select>
           </Field>
+          {data.refund?.status === 'failed' ? (
+            <InlineMessage tone="warn" title="Refund failed">
+              {data.refund.reasonNote || 'The gateway rejected it.'} No money has left. Choose
+              “Retry failed refund” to send it again.
+            </InlineMessage>
+          ) : null}
           {refundForm.action === 'initiate' ? (
-            <Field
-              label="Refund amount (INR)"
-              hint={`Maximum remaining refundable: ${money(refundablePaise)}`}
-            >
-              <input
-                type="number"
-                min="1"
-                step="0.01"
-                value={refundForm.amount}
-                onChange={(event) => setRefundForm({ ...refundForm, amount: event.target.value })}
-                placeholder={rupees(refundablePaise)}
-              />
-            </Field>
+            <>
+              <div className="reg-refund-for">
+                <div>
+                  <span>Refund for</span>
+                  <b>{data.fullName}</b>
+                  <small>
+                    {data.registrationNumber || 'Payment pending'} · {data.email}
+                  </small>
+                </div>
+                <div className="reg-refund-why">
+                  <span>Why</span>
+                  <b>{refundReasonText}</b>
+                </div>
+              </div>
+              <div className="reg-money-breakdown">
+                <div>
+                  <span>Pass fee</span>
+                  <b>{money(passFeePaise)}</b>
+                </div>
+                {addonsPaise > 0 ? (
+                  <div>
+                    <span>Paid add-ons</span>
+                    <b>{money(addonsPaise)}</b>
+                  </div>
+                ) : null}
+                {stayFeePaise > 0 ? (
+                  <div>
+                    <span>Hostel stay</span>
+                    <b>{money(stayFeePaise)}</b>
+                  </div>
+                ) : null}
+                <div className="is-total">
+                  <span>Total paid</span>
+                  <b>{money(totalPaidPaise)}</b>
+                </div>
+                <div>
+                  <span>Already refunded</span>
+                  <b>{money(refundedPaise)}</b>
+                </div>
+                <div className="is-total">
+                  <span>Refundable now</span>
+                  <b>{money(refundCeilingPaise)}</b>
+                </div>
+              </div>
+              {stayFeePaise > 0 ? (
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(refundForm.refundStay)}
+                    onChange={(event) =>
+                      setRefundForm({ ...refundForm, refundStay: event.target.checked })
+                    }
+                  />
+                  <span>
+                    Include the hostel stay ({money(stayFeePaise)})
+                    <small>
+                      {policyStayRefundable
+                        ? 'Included by the edition policy. Uncheck to keep the stay money.'
+                        : 'The edition policy keeps the stay money. Check to refund it for this case.'}
+                    </small>
+                  </span>
+                </label>
+              ) : null}
+              <Field label="Reason (required)">
+                <select
+                  required
+                  value={refundForm.reasonCode}
+                  onChange={(event) =>
+                    setRefundForm({ ...refundForm, reasonCode: event.target.value })
+                  }
+                >
+                  {REFUND_REASONS.map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="What should happen to the registration?">
+                <select
+                  value={refundForm.cancelRegistration ? 'cancel' : 'refund'}
+                  onChange={(event) =>
+                    setRefundForm({
+                      ...refundForm,
+                      cancelRegistration: event.target.value === 'cancel',
+                    })
+                  }
+                >
+                  <option value="refund">Refund only, registration stays active</option>
+                  <option value="cancel">Cancel registration and refund this amount</option>
+                </select>
+              </Field>
+              {(data.refundItems || []).length > 0 ? (
+                <Field
+                  label="Item (optional)"
+                  hint="Refund one seat or the stay. Leave on amount to use the registration pool."
+                >
+                  <select
+                    value={refundForm.itemId || ''}
+                    onChange={(event) =>
+                      setRefundForm({ ...refundForm, itemId: event.target.value || null })
+                    }
+                  >
+                    <option value="">Amount (registration pool)</option>
+                    {(data.refundItems || []).map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.label} — {money(item.feePaise)}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              ) : null}
+              <Field
+                label="How much to refund (INR)"
+                hint={
+                  policyCeilingPaise !== refundCeilingPaise
+                    ? `Policy refundable ${money(policyCeilingPaise)}; with stay override ${money(refundCeilingPaise)}.`
+                    : `You can refund up to ${money(refundCeilingPaise)}.`
+                }
+              >
+                <input
+                  type="number"
+                  min="1"
+                  step="0.01"
+                  value={refundForm.amount}
+                  onChange={(event) => setRefundForm({ ...refundForm, amount: event.target.value })}
+                  placeholder={rupees(refundCeilingPaise)}
+                />
+              </Field>
+              <div className="reg-quick-amounts">
+                <button
+                  type="button"
+                  className="reg-quick-chip"
+                  onClick={() =>
+                    setRefundForm({ ...refundForm, amount: String(rupees(refundCeilingPaise)) })
+                  }
+                >
+                  Full refund {money(refundCeilingPaise)}
+                </button>
+                <button
+                  type="button"
+                  className="reg-quick-chip"
+                  onClick={() => setRefundForm({ ...refundForm, amount: '' })}
+                >
+                  Partial (enter amount)
+                </button>
+              </div>
+              <div className="reg-refund-preview">
+                <div><span>Customer receives</span><b>{money(paise(refundForm.amount) || refundCeilingPaise)}</b></div>
+                <div><span>Platform fee retained</span><b>{money(m.platformFeePaise)}</b></div>
+                {refundForm.cancelRegistration && (paise(refundForm.amount) || 0) < refundCeilingPaise ? (
+                  <div>
+                    <span>Cancellation fee retained</span>
+                    <b>{money(refundCeilingPaise - (paise(refundForm.amount) || 0))}</b>
+                  </div>
+                ) : null}
+                <div>
+                  <span>Pass</span>
+                  <b>
+                    {refundForm.cancelRegistration
+                      ? 'will be cancelled'
+                      : (paise(refundForm.amount) || refundCeilingPaise) >= refundCeilingPaise
+                        ? 'will be revoked'
+                        : 'stays active'}
+                  </b>
+                </div>
+                {stayFeePaise > 0 ? (
+                  <div><span>Stay bed</span><b>{(paise(refundForm.amount) || refundCeilingPaise) >= refundCeilingPaise && refundForm.refundStay ? 'released' : 'kept'}</b></div>
+                ) : null}
+              </div>
+              <p className="muted" style={{ fontSize: 12, margin: '2px 0 0' }}>
+                {refundForm.cancelRegistration
+                  ? 'The registration is cancelled and the pass, QR and seats are revoked. The entered amount is sent to the finance desk for refund; the rest is retained.'
+                  : 'Next: the refund goes to the finance desk, which processes and settles it.'}
+              </p>
+            </>
           ) : null}
           {['processing', 'completed'].includes(refundForm.action) ? (
             <Field
@@ -1344,9 +1878,15 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
               />
             </Field>
           ) : null}
-          <Field label="Note">
+          {refundForm.action === 'completed' ? (
+            <p className="muted" style={{ fontSize: 12, margin: '2px 0 0' }}>
+              Only confirm once the money has actually reached the participant.
+            </p>
+          ) : null}
+          <Field label="Note (required for a refund)" hint="A reason code and note are mandatory.">
             <textarea
               rows="2"
+              required
               value={refundForm.note}
               onChange={(event) => setRefundForm({ ...refundForm, note: event.target.value })}
             />
@@ -1355,9 +1895,13 @@ function RegistrationDetail({ editionId, registrationId, version, onClose, onCha
             <Button variant="ghost" onClick={() => setDialog(null)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy === 'refund'} icon={Wallet}>
-              {busy === 'refund' ? 'Saving' : 'Save refund action'}
-            </Button>
+            <HoldToConfirm
+              variant={refundForm.action === 'initiate' || refundForm.cancelRegistration ? 'danger' : 'neutral'}
+              loading={busy === 'refund'}
+              onConfirm={refundAction}
+            >
+              {busy === 'refund' ? 'Saving' : 'Hold to save refund action'}
+            </HoldToConfirm>
           </div>
         </form>
       </Sheet>
@@ -1430,6 +1974,7 @@ export function AdminCollegeRegistrations() {
         <Stat label="Pending verification" value={counts.pendingVerification ?? 0} tone="warn" />
         <Stat label="Approved" value={counts.approved ?? 0} />
         <Stat label="Rejected" value={counts.rejected ?? 0} tone="warn" />
+        <Stat label="Cancelled (partial refund)" value={counts.cancelledPartialRefund ?? 0} tone="warn" />
         <Stat label="Refunds pending" value={counts.refundPending ?? 0} tone="warn" />
         <Stat label="Compliance due" value={counts.complianceDue ?? 0} tone="warn" />
         <Stat label="Deadline passed" value={counts.complianceOverdue ?? 0} tone="warn" />
@@ -1441,6 +1986,8 @@ export function AdminCollegeRegistrations() {
         <Stat label="Non-ISTE" value={counts.nonIste ?? 0} />
         <Stat label="Polytechnic" value={counts.polytechnic ?? 0} />
       </div>
+
+      <CancellationRequestQueue editionId={editionId} />
 
       <div className="table-filters reg-filters">
         <Field label="Search">
@@ -1483,7 +2030,8 @@ export function AdminCollegeRegistrations() {
             <option value="refund_pending">Refund pending</option>
             <option value="refund_processing">Refund processing</option>
             <option value="refund_failed">Refund failed</option>
-            <option value="partially_refunded">Partially refunded</option>
+              <option value="partially_refunded">Partially refunded</option>
+              <option value="cancelled_partial_refund">Cancelled (partial refund)</option>
             <option value="refunded">Refunded</option>
           </select>
         </Field>
@@ -1551,6 +2099,9 @@ export function AdminCollegeRegistrations() {
             </td>
             <td>
               {money(row.totalPaidPaise ?? row.feePaise)}
+              {row.stayFeePaise > 0 ? (
+                <div className="table-sub">incl. stay {money(row.stayFeePaise)}</div>
+              ) : null}
               {row.refundAmountPaise > 0 ? (
                 <div className="table-sub" style={{ color: '#ef4444' }}>
                   −{money(row.refundAmountPaise)} refunded
@@ -1678,6 +2229,7 @@ export function AdminRegistrationSettings() {
       acceptedFormats: settings.acceptedFormats || ['pdf', 'jpg', 'jpeg', 'png'],
       maxUploadMb: String(Math.round((settings.maxUploadBytes || 5242880) / 1048576)),
       allowResubmission: Boolean(settings.allowResubmission),
+      allowParticipantCancellation: settings.allowParticipantCancellation !== false,
       allowDriveLinks: Boolean(settings.allowDriveLinks),
       broadcastUrl: settings.broadcastUrl || '',
       helpdeskPhone:
@@ -1688,6 +2240,10 @@ export function AdminRegistrationSettings() {
       refundPolicy: settings.refundPolicy || '',
       approvalMessage: settings.approvalMessage || '',
       rejectionMessage: settings.rejectionMessage || '',
+      stayEnabled: Boolean(settings.stayEnabled),
+      stayLimit: String(settings.stayLimit ?? 0),
+      stayFee: String((settings.stayFeePaise ?? 0) / 100),
+      stayRefundable: settings.stayRefundable !== false,
     });
     setCategories((config.categories || []).map(categoryToForm));
     setTemplates(settings.notificationTemplates || {});
@@ -1711,6 +2267,7 @@ export function AdminRegistrationSettings() {
       acceptedFormats: form.acceptedFormats,
       maxUploadBytes: Math.max(1024, Math.round(Number(form.maxUploadMb || 5) * 1048576)),
       allowResubmission: form.allowResubmission,
+      allowParticipantCancellation: Boolean(form.allowParticipantCancellation),
       allowDriveLinks: Boolean(form.allowDriveLinks),
       broadcastUrl: form.broadcastUrl?.trim() || null,
       helpdeskPhone: form.helpdeskPhone || defaultHelpdesk,
@@ -1719,6 +2276,10 @@ export function AdminRegistrationSettings() {
       approvalMessage: form.approvalMessage || null,
       rejectionMessage: form.rejectionMessage || null,
       notificationTemplates: templates,
+      stayEnabled: Boolean(form.stayEnabled),
+      stayLimit: Math.max(0, Math.round(Number(form.stayLimit || 0))),
+      stayFeePaise: paise(form.stayFee),
+      stayRefundable: Boolean(form.stayRefundable),
     },
     categories: Object.fromEntries(
       categories.map((category) => [
@@ -1840,6 +2401,12 @@ export function AdminRegistrationSettings() {
           label="Allow Google Drive document links"
           hint="When on, participants can paste a public Google Drive file URL instead of (or as a fallback to) direct upload."
         />
+        <Toggle
+          checked={form.allowParticipantCancellation}
+          onChange={(value) => set('allowParticipantCancellation', value)}
+          label="Allow participants to cancel"
+          hint="When off, participants cannot ask to cancel any event seat or add-on. Cancellations are closed; they are told to contact the registration desk. Each event also has its own toggle."
+        />
         <Field
           label="Broadcast / Support Channel URL"
           hint="Optional WhatsApp or Telegram channel invite link shown to pass buyers."
@@ -1851,6 +2418,57 @@ export function AdminRegistrationSettings() {
             placeholder="https://whatsapp.com/channel/... or https://t.me/..."
           />
         </Field>
+      </Panel>
+
+      <SectionHead kicker="HOSTEL STAY" title="Accommodation beds, price & refund" />
+      <Panel>
+        <Toggle
+          checked={form.stayEnabled}
+          onChange={(value) => set('stayEnabled', value)}
+          label="Offer hostel stay on the registration form"
+          hint="When off, the stay checkbox is a free logistics note (no charge, no limit). Turn on to sell a limited number of beds."
+        />
+        {form.stayEnabled ? (
+          <>
+            <FieldGrid>
+              <Field
+                label="Number of beds (0 = unlimited)"
+                hint="Once this many stays are requested, the form tells the attendee stay is unavailable."
+              >
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={form.stayLimit}
+                  onChange={(event) => set('stayLimit', event.target.value)}
+                />
+              </Field>
+              <Field
+                label="Stay charge (INR)"
+                hint="Added to the pass bill only when a bed is requested. 0 = free stay."
+              >
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={form.stayFee}
+                  onChange={(event) => set('stayFee', event.target.value)}
+                />
+              </Field>
+            </FieldGrid>
+            <Toggle
+              checked={form.stayRefundable}
+              onChange={(value) => set('stayRefundable', value)}
+              label="Refund the stay charge when a pass is cancelled"
+              hint="Off keeps the stay money with the organisers on cancellation/refund. The desk can still override this per registration."
+            />
+          </>
+        ) : (
+          <p className="muted" style={{ fontSize: '13px', margin: '4px 0 0' }}>
+            The stay option is currently a free note for the hostel team. Enable it to set a bed
+            limit and price.
+          </p>
+        )}
       </Panel>
 
       <SectionHead kicker="CATEGORIES" title="Pricing and required documents" />
@@ -2062,6 +2680,14 @@ export function AdminRegistrationSettings() {
             </b>
           </div>
           <div className="detail-row">
+            <span>Hostel stay</span>
+            <b>
+              {form.stayEnabled
+                ? `${form.stayLimit && Number(form.stayLimit) > 0 ? `${form.stayLimit} beds` : 'Unlimited'} · ${money(paise(form.stayFee))} · ${form.stayRefundable ? 'refundable' : 'non-refundable'}`
+                : 'Free note (not charged)'}
+            </b>
+          </div>
+          <div className="detail-row">
             <span>Uploads</span>
             <b>
               {form.maxUploadMb} MB · {form.acceptedFormats.join(', ')}
@@ -2078,5 +2704,253 @@ export function AdminRegistrationSettings() {
         </div>
       </Sheet>
     </>
+  );
+}
+
+const REQUEST_TONES = {
+  pending: 'warn',
+  approved: 'good',
+  rejected: 'bad',
+  withdrawn: 'neutral',
+  superseded: 'neutral',
+};
+
+function CancellationRequestQueue({ editionId }) {
+  const [status, setStatus] = useState('pending');
+  const [busy, setBusy] = useState('');
+  const [message, setMessage] = useState(null);
+  const [decision, setDecision] = useState(null);
+  const [note, setNote] = useState('');
+
+  const queue = useAsync(
+    () => adminApi.cancellationRequests(editionId, status),
+    [editionId, status],
+    { enabled: Boolean(editionId) },
+  );
+  const requestRows = queue.data?.data || [];
+
+  const openDecision = (row, action) => {
+    setDecision({ row, action });
+    setNote('');
+    setMessage(null);
+  };
+
+  const submitDecision = async () => {
+    if (!decision) return;
+    if (decision.action === 'reject' && note.trim().length < 5) {
+      setMessage({
+        tone: 'error',
+        text: 'A rejection needs a short note: the participant is told why.',
+      });
+      return;
+    }
+    setBusy(decision.action);
+    setMessage(null);
+    try {
+      if (decision.action === 'approve') {
+        const res = await adminApi.approveCancellationRequest(editionId, decision.row.id, {
+          note: note.trim() || null,
+        });
+        const result = res?.data || {};
+        setMessage(
+          result.status === 'superseded'
+            ? {
+                tone: 'info',
+                text: 'That seat was already cancelled or refunded, so the request was closed without a second refund.',
+              }
+            : {
+                tone: 'success',
+                text: result.refundId
+                  ? 'Approved. The seat is released and the refund is processed by the finance desk.'
+                  : 'Approved. The seat is released; no refund was due.',
+              },
+        );
+      } else {
+        await adminApi.rejectCancellationRequest(editionId, decision.row.id, note.trim());
+        setMessage({
+          tone: 'success',
+          text: 'Rejected. The registration is unchanged and the participant has been told they are expected to attend.',
+        });
+      }
+      setDecision(null);
+      setNote('');
+      await queue.reload();
+    } catch (error) {
+      setMessage({ tone: 'error', text: error.message });
+    } finally {
+      setBusy('');
+    }
+  };
+
+  return (
+    <Panel>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'flex-start',
+          gap: '12px',
+          flexWrap: 'wrap',
+        }}
+      >
+        <div>
+          <Eyebrow>CANCELLATION REQUESTS</Eyebrow>
+          <p className="muted" style={{ fontSize: '13px', margin: '6px 0 0', maxWidth: '620px' }}>
+            Participants ask before a seat is released. Approving runs the normal cancellation and
+            refund queue, with the same ceiling and platform fee; nothing is paid here. Rejecting
+            leaves the registration untouched.
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          {[
+            ['pending', 'Open'],
+            ['approved', 'Approved'],
+            ['rejected', 'Rejected'],
+            ['all', 'All'],
+          ].map(([value, label]) => (
+            <Button
+              key={value}
+              size="small"
+              variant={status === value ? 'secondary' : 'ghost'}
+              onClick={() => setStatus(value)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+      </div>
+
+      <Feedback message={message} />
+
+      {queue.loading ? <Loading label="Loading cancellation requests" rows={2} /> : null}
+      {!queue.loading && !requestRows.length ? (
+        <Empty
+          title="No cancellation requests"
+          desc="Nothing is waiting for a decision in this view."
+        />
+      ) : null}
+
+      <div style={{ display: 'grid', gap: '10px' }}>
+        {requestRows.map((row) => (
+          <div
+            key={row.id}
+            style={{
+              border: '1px solid var(--adm-line, rgba(255,255,255,0.09))',
+              borderRadius: '12px',
+              padding: '12px 14px',
+              display: 'grid',
+              gap: '8px',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'flex-start',
+                gap: '12px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <b>{row.participant?.name || 'Participant'}</b>{' '}
+                <span className="muted">{row.participant?.email || ''}</span>
+                <div className="muted" style={{ fontSize: '12px' }}>
+                  {row.event?.title || 'Event'} · {row.registration?.number} · requested{' '}
+                  {row.requestedAt ? dateTime(row.requestedAt) : '—'}
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <Badge tone={REQUEST_TONES[row.status] || 'neutral'}>{row.status}</Badge>
+                <b>{money(row.amountPaise || 0)}</b>
+              </div>
+            </div>
+            <p style={{ margin: 0 }}>{row.reason}</p>
+            {row.decisionNote ? (
+              <p className="muted" style={{ fontSize: '12px', margin: 0 }}>
+                Decision note: {row.decisionNote}
+                {row.decidedBy ? ` — ${row.decidedBy}` : ''}
+                {row.decidedAt ? ` · ${dateTime(row.decidedAt)}` : ''}
+              </p>
+            ) : null}
+            {row.status === 'pending' ? (
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <Button icon={Check} onClick={() => openDecision(row, 'approve')}>
+                  Approve
+                </Button>
+                <Button variant="ghost" icon={X} onClick={() => openDecision(row, 'reject')}>
+                  Reject
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+
+      <Sheet
+        open={Boolean(decision)}
+        title={decision?.action === 'approve' ? 'Approve cancellation' : 'Reject cancellation'}
+        onClose={() => {
+          setDecision(null);
+          setNote('');
+        }}
+      >
+        <p className="muted">
+          {decision?.action === 'approve' ? (
+            <>
+              Approving releases the seat for <b>{decision?.row?.event?.title}</b> and hands the
+              refund to the existing queue. The pass, other seats and the bed are not touched.
+            </>
+          ) : (
+            <>
+              Rejecting leaves <b>{decision?.row?.event?.title}</b> exactly as it is. The
+              participant is told they are expected to attend, with your note.
+            </>
+          )}
+        </p>
+        <Field
+          label={decision?.action === 'approve' ? 'Note (optional)' : 'Note (required)'}
+          hint={
+            decision?.action === 'approve'
+              ? 'Recorded in the audit trail. The participant sees it in the approval email.'
+              : 'Sent to the participant. Explain briefly why the request cannot be approved.'
+          }
+        >
+          <textarea
+            rows="3"
+            value={note}
+            maxLength={2000}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder={
+              decision?.action === 'approve'
+                ? 'e.g. Approved — refund queued'
+                : 'e.g. The event is less than 24 hours away and your team depends on this seat'
+            }
+          />
+        </Field>
+        <div className="sheet-actions">
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setDecision(null);
+              setNote('');
+            }}
+          >
+            Cancel
+          </Button>
+          <HoldToConfirm
+            variant={decision?.action === 'approve' ? 'danger' : 'neutral'}
+            loading={busy === decision?.action}
+            disabled={decision?.action === 'reject' && note.trim().length < 5}
+            onConfirm={submitDecision}
+          >
+            {busy === decision?.action
+              ? 'Saving'
+              : decision?.action === 'approve'
+                ? 'Hold to approve cancellation'
+                : 'Hold to reject cancellation'}
+          </HoldToConfirm>
+        </div>
+      </Sheet>
+    </Panel>
   );
 }

@@ -177,6 +177,9 @@ class Settings(BaseSettings):
     # Dry run logs subject/body and marks rows sent without contacting a provider.
     # Useful with a dummy key to verify the pipeline before a real provider exists.
     email_dry_run: bool = False
+    # Optional Reply-To for transactional mail, so an attendee reaches a real
+    # inbox instead of a no-reply sender.
+    email_reply_to: str | None = None
     email_dispatch_interval_seconds: int = 60
 
     # Telegram Bot Notifications (optional)

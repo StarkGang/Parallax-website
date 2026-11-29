@@ -220,6 +220,13 @@ class Refund(Base, UUIDPrimaryKey, Timestamps):
         ForeignKey("payment_transactions.id", ondelete="SET NULL")
     )
     amount_paise: Mapped[int] = mapped_column(Integer, nullable=False)
+    # What the desk queued. When finance settles less, the settled row keeps the
+    # original so the retained remainder is data, not a parsed note. Null on old
+    # rows and on rows created outside the queue.
+    original_amount_paise: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Which seat/line this refund returns: ``event:{registrationId}`` or ``stay``.
+    # Null for amount-based refunds. A second refund for the same item is refused.
+    item_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     reason_code: Mapped[str] = mapped_column(String(40), nullable=False)
     reason_note: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
@@ -227,6 +234,9 @@ class Refund(Base, UUIDPrimaryKey, Timestamps):
     approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     gateway_refund_id: Mapped[str | None] = mapped_column(String(80), unique=True)
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # A client-supplied key so a double-click (or a retried request) can never
+    # queue the same refund twice. Unique when present.
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True)
 
 
 class Ticket(Base, UUIDPrimaryKey, Timestamps):

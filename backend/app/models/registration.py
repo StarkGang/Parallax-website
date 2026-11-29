@@ -49,6 +49,12 @@ class RegistrationSettings(Base, UUIDPrimaryKey, Timestamps):
     )
     max_upload_bytes: Mapped[int] = mapped_column(Integer, default=5_242_880, nullable=False)
     allow_resubmission: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # The master switch for participant cancellations. Off means no event seat
+    # or add-on can be cancelled from the portal, whatever the per-event toggle
+    # says. Default true keeps the behaviour every existing edition has today.
+    allow_participant_cancellation: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
     allow_drive_links: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false"), nullable=False
     )
@@ -59,6 +65,32 @@ class RegistrationSettings(Base, UUIDPrimaryKey, Timestamps):
     approval_message: Mapped[str | None] = mapped_column(Text)
     rejection_message: Mapped[str | None] = mapped_column(Text)
     notification_templates: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # ── Hostel stay / accommodation ───────────────────────────────────────
+    # The organiser decides whether the form offers a stay at all, how many
+    # beds exist, what a bed costs and whether that money comes back when a
+    # pass is cancelled. ``stay_limit`` of 0 means "no cap".
+    stay_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+    stay_limit: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0"), nullable=False
+    )
+    stay_fee_paise: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0"), nullable=False
+    )
+    stay_refundable: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
+    # Charge the platform fee on the hostel-stay amount too. Off by default:
+    # a bed is usually a pass-through, so the fee applies to the pass + add-ons.
+    platform_fee_on_stay: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+    # An unpaid registration holds its bed only this long (minutes); after that
+    # the bed is free again. 0 = hold until the registration is resolved.
+    stay_hold_minutes: Mapped[int] = mapped_column(
+        Integer, default=30, server_default=text("30"), nullable=False
+    )
     updated_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
@@ -121,6 +153,12 @@ class CollegeRegistration(Base, UUIDPrimaryKey, Timestamps):
 
     fee_paise: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     additional_paid_paise: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # The hostel-stay charge added to this bill at checkout. Kept separate from
+    # ``fee_paise`` (the pass price) so a refund can keep or return it based on
+    # the edition's stay policy without rewriting the pass fee.
+    stay_fee_paise: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0"), nullable=False
+    )
 
     # Payment status is owned by money movement only.
     payment_status: Mapped[str] = mapped_column(
@@ -130,11 +168,14 @@ class CollegeRegistration(Base, UUIDPrimaryKey, Timestamps):
     verification_status: Mapped[str] = mapped_column(
         String(32), default="payment_pending", nullable=False, index=True
     )
-    # not_initiated | initiated | processing | completed | failed
+    # not_initiated | initiated | processing | partially_refunded | completed | failed
     refund_status: Mapped[str] = mapped_column(
         String(24), default="not_initiated", nullable=False, index=True
     )
     refund_amount_paise: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Money the organiser keeps when a registration is cancelled with only part
+    # of the refundable pool returned. Separate from the platform fee.
+    cancellation_fee_paise: Mapped[int | None] = mapped_column(Integer, nullable=True)
     refund_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("refunds.id", ondelete="SET NULL")
     )

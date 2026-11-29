@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Backpack,
   Check,
   CheckCircle2,
   CreditCard,
@@ -18,7 +19,10 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Ticket,
+  Trophy,
   Upload,
+  Utensils,
   Users,
   ZoomIn,
   ZoomOut,
@@ -33,11 +37,13 @@ import { resolveImageUrl } from '../lib/imageUrl.js';
 import { FOOD_OPTIONS, GENDER_OPTIONS, foodLabel, genderLabel } from '../lib/attendee.js';
 import { useGSAP } from '../lib/motion.js';
 import { pulse, usePortalStagger } from '../lib/motion/portal.js';
-import { ISTE, LOGO, NSSCE } from './Public.jsx';
+import { BillReceiptContent } from '../components/BillReceiptContent.jsx';
+import { ReceiptPrinter, printWhenReady, useReceiptPrintStage } from '../components/ReceiptPrinter.jsx';
 import { BrandedQr } from '../components/BrandedQr.jsx';
 import ParallaxIdCard from '../components/ParallaxIdCard.jsx';
 import { PassTierCard } from '../components/PassTierCard.jsx';
 import { PaymentProgress } from '../components/PaymentProgress.jsx';
+import { DynamicButton } from '../components/DynamicButton.jsx';
 import {
   BRANCH_SUGGESTIONS,
   COLLEGE_SUGGESTIONS,
@@ -72,6 +78,7 @@ const STATE_LABELS = {
   // documents (resubmission_required). Saying "Needs Re-Upload" here used to
   // mislead participants into waiting for an upload box that never came.
   rejected: 'Rejected',
+  cancelled_partial_refund: 'Cancelled',
   resubmission_required: 'Documents Need Correction',
   // Category-change request states
   none: 'No Request',
@@ -83,11 +90,42 @@ const STATE_LABELS = {
   partially_refunded: 'Partially Refunded',
 };
 
+const TICKET_PERKS = [
+  { icon: Ticket, label: 'Full 2-Day Access' },
+  { icon: Utensils, label: 'Lunch Included (Both Days)' },
+  { icon: Trophy, label: 'Competition Entry' },
+  { icon: Backpack, label: 'Delegate Kit & Digital QR ID' },
+];
+
+/* One clean caution mark for the re-upload path: a hairline triangle with a
+   line and dot, matching the rail's stroke language instead of a filled glyph. */
+function CautionIcon({ size = 16, strokeWidth = 1.9, className }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+      <path d="M12 9v4" />
+      <path d="M12 17h.01" />
+    </svg>
+  );
+}
+
 function statusTone(value) {
   if (['approved', 'paid', 'refunded', 'completed', 'active', 'verified'].includes(value))
     return 'good';
   if (['rejected', 'failed', 'refund_pending', 'refund_failed'].includes(value)) return 'bad';
-  if (['partially_refunded'].includes(value)) return 'warn';
+  if (['partially_refunded', 'cancelled_partial_refund'].includes(value)) return 'warn';
   if (
     [
       'pending_verification',
@@ -212,7 +250,7 @@ function DocumentPreview({ open, document, editionId, onClose }) {
       </div>
       <div style={{ background: '#0a0d14', borderRadius: '8px', padding: '16px', textAlign: 'center', minHeight: '340px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         {loading ? (
-          <div style={{ color: '#94a3b8', display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div style={{ color: 'rgba(244, 244, 245, 0.58)', display: 'flex', alignItems: 'center', gap: '10px' }}>
             <RefreshCw size={18} className="is-spinning" />
             <span>Loading document...</span>
           </div>
@@ -260,6 +298,21 @@ function DocumentUploadCard({
   // "Attached": the old server document is still what the desk sees, so a
   // failed re-upload used to look saved next to its own error message.
   const isUploaded = localFile ? Boolean(localFile.uploaded) : Boolean(serverDoc);
+
+  // The action button itself carries the upload state. "Uploaded" shows for a
+  // moment after a file lands, then settles into "Replace file".
+  const [justUploaded, setJustUploaded] = useState(false);
+  const uploadFlashRef = useRef(isUploaded);
+  useEffect(() => {
+    if (isUploaded && !uploadFlashRef.current) {
+      setJustUploaded(true);
+      const timer = window.setTimeout(() => setJustUploaded(false), 1600);
+      uploadFlashRef.current = isUploaded;
+      return () => window.clearTimeout(timer);
+    }
+    uploadFlashRef.current = isUploaded;
+    return undefined;
+  }, [isUploaded]);
 
   // State-change pulse: when a file lands (drop or picker), the card gives one
   // short scale breath. Border colour settles via the CSS transition in
@@ -354,8 +407,8 @@ function DocumentUploadCard({
               flexShrink: 0,
             }}
           >
-            <FileText size={18} color="#ef4444" />
-            <span style={{ fontSize: '9px', fontWeight: '700', color: '#ef4444' }}>PDF</span>
+            <FileText size={18} color="#d9a3a6" />
+            <span style={{ fontSize: '9px', fontWeight: '700', color: '#d9a3a6' }}>PDF</span>
           </div>
         ) : (
           <div
@@ -366,33 +419,32 @@ function DocumentUploadCard({
               background: 'rgba(255, 255, 255, 0.05)',
               display: 'grid',
               placeItems: 'center',
-              color: '#cbd5e1',
+              color: 'rgba(244, 244, 245, 0.74)',
               flexShrink: 0,
               border: '1px solid rgba(255, 255, 255, 0.1)',
             }}
           >
-            {isPhoto ? <FileCheck2 size={22} color="#38bdf8" /> : isIste ? <ShieldCheck size={22} /> : <IdCard size={22} />}
+            {isPhoto ? <FileCheck2 size={22} color="#d8c08c" /> : isIste ? <ShieldCheck size={22} /> : <IdCard size={22} />}
           </div>
         )}
 
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <b style={{ fontSize: '15px', color: '#f8fafc' }}>{req.label}</b>
+            <b style={{ fontSize: '15px', color: '#f4f4f5' }}>{req.label}</b>
             {req.required ? <Badge tone="warn">Mandatory</Badge> : null}
-            {isUploading ? (
-              <Badge tone="muted">
-                <RefreshCw size={12} className="is-spinning" /> Uploading...
-              </Badge>
-            ) : isUploaded ? (
-              <Badge tone="good">✓ File Uploaded</Badge>
+            {isUploaded && !isUploading ? (
+              <span className="doc-tick" title="Uploaded">
+                <Check size={13} strokeWidth={2} aria-hidden="true" />
+                <span className="sr-only">Uploaded</span>
+              </span>
             ) : localFile?.error ? (
               <Badge tone="bad">Upload Failed</Badge>
             ) : !fileName ? (
-              <span style={{ fontSize: '12px', color: '#64748b' }}>No file chosen</span>
+              <span style={{ fontSize: '12px', color: 'rgba(244, 244, 245, 0.5)' }}>No file chosen</span>
             ) : null}
           </div>
 
-          <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#94a3b8' }}>
+          <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: 'rgba(244, 244, 245, 0.58)' }}>
             {isPhoto
               ? 'Upload a recent passport-size photo with clear face visibility (JPG, PNG or WEBP under 100 KB).'
               : isIste
@@ -419,24 +471,24 @@ function DocumentUploadCard({
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
-                <FileText size={16} color={isUploaded ? '#38bdf8' : '#94a3b8'} style={{ flexShrink: 0 }} />
-                <span style={{ fontSize: '13px', fontWeight: 600, color: '#f8fafc', wordBreak: 'break-all' }}>
+                <FileText size={16} color={isUploaded ? '#d8c08c' : 'rgba(244, 244, 245, 0.58)'} style={{ flexShrink: 0 }} />
+                <span style={{ fontSize: '13px', fontWeight: 600, color: '#f4f4f5', wordBreak: 'break-all' }}>
                   {fileName}
                 </span>
                 {fileSizeStr ? (
-                  <span style={{ color: '#94a3b8', fontSize: '12px', flexShrink: 0 }}>({fileSizeStr})</span>
+                  <span style={{ color: 'rgba(244, 244, 245, 0.58)', fontSize: '12px', flexShrink: 0 }}>({fileSizeStr})</span>
                 ) : null}
               </div>
               {isUploaded ? (
-                <span style={{ fontSize: '11px', color: '#38bdf8', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                <span style={{ fontSize: '11px', color: '#d8c08c', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
                   <Check size={13} strokeWidth={2.5} /> Attached
                 </span>
               ) : isUploading ? (
-                <span style={{ fontSize: '11px', color: '#94a3b8', display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                <span style={{ fontSize: '11px', color: 'rgba(244, 244, 245, 0.58)', display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
                   <RefreshCw size={12} className="is-spinning" /> Uploading
                 </span>
               ) : (
-                <span style={{ fontSize: '11px', color: '#ef4444', fontWeight: 500, flexShrink: 0 }}>
+                <span style={{ fontSize: '11px', color: '#d9a3a6', fontWeight: 500, flexShrink: 0 }}>
                   Failed to save
                 </span>
               )}
@@ -445,16 +497,16 @@ function DocumentUploadCard({
 
           {/* Inline Error */}
           {localFile?.error ? (
-            <div style={{ marginTop: '8px', color: '#ef4444', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div style={{ marginTop: '8px', color: '#d9a3a6', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
               <AlertTriangle size={14} style={{ flexShrink: 0 }} />
               <span>{localFile.error}</span>
             </div>
           ) : null}
 
           {serverDoc?.externalUrl ? (
-            <div style={{ marginTop: '10px', fontSize: '12px', color: '#38bdf8', wordBreak: 'break-all' }}>
+            <div style={{ marginTop: '10px', fontSize: '12px', color: '#d8c08c', wordBreak: 'break-all' }}>
               Drive link:{' '}
-              <a href={serverDoc.externalUrl} target="_blank" rel="noreferrer" style={{ color: '#38bdf8', textDecoration: 'underline' }}>
+              <a href={serverDoc.externalUrl} target="_blank" rel="noreferrer" style={{ color: '#d8c08c', textDecoration: 'underline' }}>
                 {serverDoc.externalUrl}
               </a>
             </div>
@@ -469,7 +521,7 @@ function DocumentUploadCard({
                   background: 'transparent',
                   border: 'none',
                   padding: 0,
-                  color: '#38bdf8',
+                  color: '#d8c08c',
                   fontSize: '12px',
                   fontWeight: 600,
                   cursor: 'pointer',
@@ -493,7 +545,7 @@ function DocumentUploadCard({
                         borderRadius: '8px',
                         border: '1px solid rgba(255,255,255,0.16)',
                         background: 'rgba(15,23,42,0.7)',
-                        color: '#f8fafc',
+                        color: '#f4f4f5',
                         fontSize: '12.5px',
                       }}
                     />
@@ -515,7 +567,7 @@ function DocumentUploadCard({
                       {savingLink ? 'Saving…' : 'Save Drive Link'}
                     </button>
                   </div>
-                  <small style={{ color: '#fbbf24', fontSize: '11.5px', lineHeight: 1.4 }}>
+                  <small style={{ color: '#d6bd8f', fontSize: '11.5px', lineHeight: 1.4 }}>
                     Upload to Google Drive, set sharing to &ldquo;Anyone with the link&rdquo;, and paste the exact file URL here. Ensure it is accessible or your pass may be rejected.
                   </small>
                 </div>
@@ -527,29 +579,44 @@ function DocumentUploadCard({
 
       {/* Action Buttons */}
       <div className="reg-upload-card-actions">
-        <button
-          type="button"
-          className={`button upload-action-btn ${isUploaded ? 'ghost' : 'primary'}`}
+        <DynamicButton
+          className="upload-action-btn"
           disabled={isUploading || isRemoving}
-          onClick={() => inputRef.current?.click()}
-        >
-          {isUploading ? (
-            <>
+          icon={
+            isUploading ? (
               <RefreshCw size={14} className="is-spinning" />
-              <span>Uploading...</span>
-            </>
-          ) : isUploaded ? (
-            <>
+            ) : localFile?.error ? (
+              <AlertTriangle size={14} />
+            ) : isUploaded && justUploaded ? (
+              <CheckCircle2 size={15} />
+            ) : (
               <Upload size={14} />
-              <span>Change</span>
-            </>
-          ) : (
-            <>
-              <Upload size={14} />
-              <span>Choose File</span>
-            </>
-          )}
-        </button>
+            )
+          }
+          onClick={() => inputRef.current?.click()}
+          stateKey={
+            isUploading
+              ? 'uploading'
+              : localFile?.error
+                ? 'retry'
+                : isUploaded
+                  ? justUploaded
+                    ? 'done'
+                    : 'replace'
+                  : 'choose'
+          }
+          variant={isUploaded && !justUploaded && !isUploading ? 'ghost' : 'primary'}
+        >
+          {isUploading
+            ? 'Uploading'
+            : localFile?.error
+              ? 'Try again'
+              : isUploaded
+                ? justUploaded
+                  ? 'Uploaded'
+                  : 'Replace file'
+                : 'Choose file'}
+        </DynamicButton>
 
         {isUploaded || fileName ? (
           <Button
@@ -559,7 +626,7 @@ function DocumentUploadCard({
             disabled={isUploading || isRemoving}
             onClick={onRemoveFile}
             title="Remove from server"
-            sx={{ color: '#f87171', borderColor: 'rgba(248, 113, 113, 0.42)' }}
+            sx={{ color: '#d9a3a6', borderColor: 'rgba(248, 113, 113, 0.42)' }}
           >
             {isRemoving ? 'Removing...' : 'Remove'}
           </Button>
@@ -606,6 +673,7 @@ export function PortalRegistration() {
       setSearchParams(next, { replace: true });
     }
   }, [searchParams, setSearchParams]);
+  const { stage: receiptStage, reduced: receiptReduced } = useReceiptPrintStage(showReceipt);
   const [payStage, setPayStage] = useState(null);
   const [slowPayment, setSlowPayment] = useState(false);
   const [photoBlobUrl, setPhotoBlobUrl] = useState(null);
@@ -710,13 +778,13 @@ export function PortalRegistration() {
     passPaidPaise + paidPlatformFeePaise + extraPaymentsTotal + extraPlatformFeePaise;
 
   const paidLineStatus = (t) => {
-    if (t.paymentStatus === 'refunded') return { label: 'REFUNDED', color: '#dc2626' };
+    if (t.paymentStatus === 'refunded') return { label: 'REFUNDED', color: '#d9a3a6' };
     if (t.status === 'cancelled') {
       return t.cancelledBy === 'admin'
-        ? { label: 'REMOVED', color: '#d97706' }
-        : { label: 'CANCELLED', color: '#d97706' };
+        ? { label: 'REMOVED', color: '#d6bd8f' }
+        : { label: 'CANCELLED', color: '#d6bd8f' };
     }
-    return { label: 'PAID', color: '#16a34a' };
+    return { label: 'PAID', color: '#a9cdb6' };
   };
 
   // Every charge is its own gateway order, so the receipt has to carry the
@@ -747,6 +815,62 @@ export function PortalRegistration() {
     })),
   ];
 
+  const billRefundedPaise = Number(registration?.refundAmountPaise || 0);
+  const billRefundPendingPaise = Number(registration?.refundPendingPaise || 0);
+  const billLines = [
+    {
+      key: 'pass',
+      title: registration?.category?.name
+        ? `${registration.category.name} convention pass`
+        : 'Convention pass',
+      meta: '2-day access · keynotes · included events · lunch',
+      amountPaise: passPaidPaise,
+    },
+    ...(paidPlatformFeePaise > 0
+      ? [
+          {
+            key: 'pass-fee',
+            title: 'Platform fee',
+            meta: 'Payment processing & service charge',
+            amountPaise: paidPlatformFeePaise,
+          },
+        ]
+      : []),
+    ...extraPayments.map((ticket) => {
+      const lineStatus = paidLineStatus(ticket);
+      return {
+        key: ticket.id,
+        title: ticket.title || 'Add-on event',
+        meta: [
+          'Add-on',
+          ticket.registrationNumber,
+          ticket.startsAt ? date(ticket.startsAt) : null,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        amountPaise: ticket.amountPaise,
+        note: lineStatus.label === 'PAID' ? null : lineStatus.label,
+      };
+    }),
+    ...(extraPlatformFeePaise > 0
+      ? [
+          {
+            key: 'events-fee',
+            title: 'Platform fee (events)',
+            meta: 'Processing & service charge for add-on bookings',
+            amountPaise: extraPlatformFeePaise,
+          },
+        ]
+      : []),
+  ];
+  const billReferences = paymentRecords.map((record) => ({
+    key: record.key,
+    label: record.label,
+    paymentId: record.paymentId,
+    orderId: record.gatewayOrderId,
+    paidAt: record.paidAt,
+  }));
+
   const resolveEffectiveRole = () => {
     if (badgeRoleOverride) return badgeRoleOverride;
     const sysRole = (user?.role || '').toLowerCase();
@@ -773,8 +897,8 @@ export function PortalRegistration() {
       badgePill: 'CORE LEAD',
       badgeWord: 'COMMITTEE',
       accessTier: 'ALL-ACCESS CREDENTIAL',
-      accentColor: '#fbbf24',
-      subColor: '#f59e0b',
+      accentColor: '#d6bd8f',
+      subColor: '#d6bd8f',
       clearance: 'LEVEL 4 · ALL ZONES & BACKSTAGE',
       venueArea: 'CENTRAL CONTROL & MAIN AUDITORIUM',
     },
@@ -784,7 +908,7 @@ export function PortalRegistration() {
       badgePill: 'TRACK LEAD',
       badgeWord: 'COORDINATOR',
       accessTier: 'COORDINATOR CREDENTIAL',
-      accentColor: '#38bdf8',
+      accentColor: '#d8c08c',
       subColor: '#0284c7',
       clearance: 'LEVEL 3 · VENUES & TECH LABS',
       venueArea: 'COMPETITION ARENAS & LABS',
@@ -795,8 +919,8 @@ export function PortalRegistration() {
       badgePill: 'OPERATIONS',
       badgeWord: 'CREW',
       accessTier: 'CREW CREDENTIAL',
-      accentColor: '#ff6b57',
-      subColor: '#ea580c',
+      accentColor: '#d9a3a6',
+      subColor: '#d6bd8f',
       clearance: 'LEVEL 2 · DESK & TURNSTILES',
       venueArea: 'REGISTRATION DESK & TURNSTILES',
     },
@@ -807,7 +931,7 @@ export function PortalRegistration() {
       badgeWord: 'SPEAKER',
       accessTier: 'DISTINGUISHED SPEAKER',
       accentColor: '#e0a96d',
-      subColor: '#d97706',
+      subColor: '#d6bd8f',
       clearance: 'VIP ACCESS · STAGE & LOUNGE',
       venueArea: 'MAIN AUDITORIUM & GREEN ROOM',
     },
@@ -817,8 +941,8 @@ export function PortalRegistration() {
       badgePill: 'ATTENDEE',
       badgeWord: 'DELEGATE',
       accessTier: '2-DAY CONVENTION PASS',
-      accentColor: '#7c5cff',
-      subColor: '#ff6b57',
+      accentColor: '#d8c08c',
+      subColor: '#d9a3a6',
       clearance: 'GENERAL ENTRY · AUDITORIUM & EXHIBITS',
       venueArea: 'MAIN HALL & EVENT ROOMS',
     },
@@ -828,7 +952,7 @@ export function PortalRegistration() {
   const activeRoleConfig = ROLE_CONFIG[activeRoleKey] || ROLE_CONFIG.delegate;
   const isStaffRole = activeRoleKey !== 'delegate';
   const isLightAccent =
-    activeRoleConfig.accentColor === '#fbbf24' || activeRoleConfig.accentColor === '#e0a96d';
+    activeRoleConfig.accentColor === '#d6bd8f' || activeRoleConfig.accentColor === '#e0a96d';
   const passWord = (activeRoleConfig.badgeWord || 'DELEGATE').toUpperCase();
   const passWordSize = `${Math.min(74, Math.round(302 / (passWord.length * 0.6)))}px`;
 
@@ -854,20 +978,25 @@ export function PortalRegistration() {
       // Ignore storage restrictions
     }
   }, [isPaid, broadcastUrl, editionId, registration?.id]);
-  // Perks read as confirmed only once the desk approved the pass.
-  const perksConfirmed = registration?.verificationStatus === 'approved';
   // A full refund (paymentStatus="refunded") kills the pass.
-  // A partial refund (refundStatus="completed" but paymentStatus still "paid") does NOT —
+  // A partial refund (refundStatus="partially_refunded") does NOT —
   // the attendee kept their entitlement for the unreturned portion.
   const isFullyRefunded = registration?.paymentStatus === 'refunded';
   const isRefundDone = isFullyRefunded; // kept for receipt/billing display
   // A full rejection or a full refund kills the pass. Partial refunds do not.
-  const isRejected = registration?.verificationStatus === 'rejected' || isFullyRefunded;
+  const isCancelled =
+    registration?.verificationStatus === 'rejected' &&
+    registration?.rejectionCode === 'cancelled_partial_refund';
+  const isRejected =
+    (registration?.verificationStatus === 'rejected' && !isCancelled) || isFullyRefunded;
   const needsResubmission = registration?.verificationStatus === 'resubmission_required';
   const compliance = registration?.compliance;
   const passStatus = passQuery.data?.data?.status;
   const isSuspended = user?.status === 'suspended' || passStatus === 'suspended';
-  const hasActivePass = isPaid && !isRejected && !isSuspended;
+  const hasActivePass = isPaid && !isRejected && !isCancelled && !isSuspended;
+  // Perks read as confirmed only while the pass is both approved and live.
+  const perksConfirmed =
+    hasActivePass && registration?.verificationStatus === 'approved';
   const hasVisitedTeamsPortal = (() => {
     try {
       return localStorage.getItem('px_visited_teams_portal') === '1';
@@ -981,7 +1110,87 @@ export function PortalRegistration() {
 
   const hasUploaded = (type) => Boolean(documentFor(type) || fileState[type]?.uploaded);
   const missingCount = requirements.filter((item) => item.required && !hasUploaded(item.type)).length;
-  const fee = selectedCategory?.feePaise || 0;
+  const uploadedCount = requirements.filter((item) => hasUploaded(item.type)).length;
+  // The pass moves through three visible stages. The rail mirrors every
+  // verification and money state, not just pending/approved: awaiting payment,
+  // pending review, correction requested, approved, rejected, cancelled,
+  // refunded and suspended all land on a real stage instead of a generic pill.
+  const verifyState = registration?.verificationStatus;
+  const verifyApproved = verifyState === 'approved';
+  const rail = (() => {
+    const terminal = (label) => ({
+      purchase: 'done',
+      review: 'done',
+      outcome: 'bad',
+      fill: 1,
+      purchaseLabel: 'Pass bought',
+      reviewLabel: 'Desk review',
+      outcomeLabel: label,
+      tone: 'bad',
+    });
+    if (isFullyRefunded) return terminal('Refunded');
+    if (isCancelled) return terminal('Cancelled');
+    if (isRejected) return terminal('Rejected');
+    if (isSuspended && verifyApproved) return terminal('Suspended');
+    switch (verifyState) {
+      case 'approved':
+        return {
+          purchase: 'done',
+          review: 'done',
+          outcome: 'done',
+          fill: 1,
+          purchaseLabel: 'Pass bought',
+          reviewLabel: 'Desk review',
+          outcomeLabel: 'Approved',
+          tone: '',
+        };
+      case 'resubmission_required':
+        return {
+          purchase: 'done',
+          review: 'bad',
+          outcome: 'todo',
+          fill: 0.5,
+          purchaseLabel: 'Pass bought',
+          reviewLabel: 'Fix documents',
+          outcomeLabel: 'Approved',
+          tone: 'bad',
+        };
+      case 'payment_pending':
+        return {
+          purchase: 'active',
+          review: 'todo',
+          outcome: 'todo',
+          fill: 0,
+          purchaseLabel: 'Awaiting payment',
+          reviewLabel: 'Desk review',
+          outcomeLabel: 'Approved',
+          tone: '',
+        };
+      case 'pending_verification':
+      default:
+        return {
+          purchase: 'done',
+          review: 'active',
+          outcome: 'todo',
+          fill: 0.5,
+          purchaseLabel: 'Pass bought',
+          reviewLabel: 'Pending review',
+          outcomeLabel: 'Approved',
+          tone: '',
+        };
+    }
+  })();
+  // Hostel stay: an edition can sell a limited number of beds at a price. The
+  // availability block comes from the server (it already excludes this
+  // attendee's own reservation), so the price shown here matches the bill.
+  const stayInfo = config?.stay || {};
+  const stayEnabled = Boolean(stayInfo.enabled ?? config?.settings?.stayEnabled);
+  const stayAvailable = stayInfo.available !== false;
+  const stayFeePaise = stayEnabled
+    ? Number(stayInfo.feePaise ?? config?.settings?.stayFeePaise ?? 0)
+    : 0;
+  const stayCharge = form.needsAccommodation && stayAvailable ? stayFeePaise : 0;
+  const fee = (selectedCategory?.feePaise || 0) + stayCharge;
 
   const isFormComplete = Boolean(
     form.fullName?.trim() &&
@@ -1290,10 +1499,10 @@ export function PortalRegistration() {
   const resubmissionPanel = !canResubmitDocs ? null : (
     <Panel>
       <Eyebrow>RE-UPLOAD DOCUMENTS</Eyebrow>
-      <h3 style={{ fontSize: '19px', margin: '6px 0 6px 0', color: '#f8fafc' }}>
+      <h3 style={{ fontSize: '19px', margin: '6px 0 6px 0', color: '#f4f4f5' }}>
         Correct and re-upload your documents
       </h3>
-      <p className="muted" style={{ fontSize: '13px', margin: '0 0 20px 0', color: '#94a3b8' }}>
+      <p className="muted" style={{ fontSize: '13px', margin: '0 0 20px 0', color: 'rgba(244, 244, 245, 0.58)' }}>
         Replace the documents the desk flagged, then request re-verification. Files: PDF, JPG or
         PNG under 500 KB; passport photo under <b>100 KB</b>.
       </p>
@@ -1343,11 +1552,11 @@ export function PortalRegistration() {
         }}
       >
         {missingCount > 0 ? (
-          <span style={{ fontSize: '13px', color: '#f59e0b', display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <AlertTriangle size={15} /> Upload {missingCount} required document{missingCount === 1 ? '' : 's'} first
+          <span style={{ fontSize: '13px', color: '#d6bd8f', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <CautionIcon size={15} /> Upload {missingCount} required document{missingCount === 1 ? '' : 's'} first
           </span>
         ) : (
-          <span style={{ fontSize: '13px', color: '#5ee2a6', display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <span style={{ fontSize: '13px', color: '#a9cdb6', display: 'flex', alignItems: 'center', gap: '6px' }}>
             <CheckCircle2 size={15} /> All documents uploaded — ready for re-verification
           </span>
         )}
@@ -1396,57 +1605,36 @@ export function PortalRegistration() {
         }
       />
 
+
       {hasActivePass && !hasVisitedTeamsPortal ? (
-        <div
-          style={{
-            padding: '18px 22px',
-            marginBottom: '22px',
-            background: 'rgba(16, 185, 129, 0.08)',
-            border: '1px solid rgba(16, 185, 129, 0.35)',
-            borderRadius: '14px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '12px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', maxWidth: '720px' }}>
-            <Users size={20} style={{ color: '#34d399', flexShrink: 0, marginTop: '2px' }} />
-            <div>
-              <b style={{ color: '#f8fafc', fontSize: '15px' }}>Next step for team events</b>
-              <p style={{ margin: '4px 0 0 0', fontSize: '13.5px', color: '#cbd5e1', lineHeight: 1.6 }}>
-                Planning to compete in a team event? Team events are entered by creating a team or
-                joining one with an invite code — every member needs their own event registration.
-                You can form a separate team for every team event you enter.
-              </p>
-            </div>
+        <div className="px-notice">
+          <span className="px-notice-icon">
+            <Users size={16} strokeWidth={1.5} aria-hidden="true" />
+          </span>
+          <div className="px-notice-body">
+            <b>Next step for team events</b>
+            <p>
+              Team events are entered by creating a team or joining one with an invite code. Every
+              member needs their own event registration, and you can form a separate team for each
+              team event.
+            </p>
           </div>
-          <Button to="/portal/teams" size="small" icon={Users}>
+          <Button to="/portal/teams" size="small" variant="ghost" className="px-notice-action">
             Create or join a team
           </Button>
         </div>
       ) : null}
 
       {isSuspended ? (
-        <div
-          style={{
-            padding: '20px 24px',
-            background: 'rgba(220, 38, 38, 0.12)',
-            border: '1px solid rgba(239, 68, 68, 0.45)',
-            borderRadius: '16px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '14px',
-            marginBottom: '24px',
-          }}
-        >
-          <AlertTriangle size={24} color="#ef4444" style={{ flexShrink: 0 }} />
-          <div>
-            <b style={{ color: '#ef4444', fontSize: '15px' }}>Account &amp; Pass Suspended</b>
-            <p style={{ margin: '4px 0 0 0', fontSize: '13.5px', color: '#cbd5e1', lineHeight: '1.5' }}>
-              Your convention pass has been suspended by the organisers. Event selection, add-on
-              purchases, and entry credentials are restricted. Please contact the convention administration.
+        <div className="px-notice is-bad">
+          <span className="px-notice-icon">
+            <AlertTriangle size={16} strokeWidth={1.5} aria-hidden="true" />
+          </span>
+          <div className="px-notice-body">
+            <b>Account &amp; pass suspended</b>
+            <p>
+              The organisers suspended this pass. Event selection, add-on purchases and entry
+              credentials are restricted until it is restored. Contact the convention desk.
             </p>
           </div>
         </div>
@@ -1471,25 +1659,25 @@ export function PortalRegistration() {
         >
           <AlertTriangle
             size={24}
-            color={compliance.enforced ? '#ef4444' : '#fbbf24'}
+            color={compliance.enforced ? '#d9a3a6' : '#d6bd8f'}
             style={{ flexShrink: 0, marginTop: 2 }}
           />
           <div style={{ display: 'grid', gap: '4px' }}>
-            <b style={{ color: compliance.enforced ? '#f87171' : '#fbbf24', fontSize: '15px' }}>
+            <b style={{ color: compliance.enforced ? '#d9a3a6' : '#d6bd8f', fontSize: '15px' }}>
               {compliance.enforced
                 ? '24-hour deadline passed'
                 : `Action required · ${compliance.label || 'Registration desk request'}`}
             </b>
-            <p style={{ margin: 0, fontSize: '13.5px', color: '#cbd5e1', lineHeight: 1.55 }}>
+            <p style={{ margin: 0, fontSize: '13.5px', color: 'rgba(244, 244, 245, 0.74)', lineHeight: 1.55 }}>
               {compliance.message}
             </p>
             {compliance.deadlineAt && !compliance.enforced ? (
-              <p style={{ margin: 0, fontSize: '12.5px', color: '#94a3b8' }}>
-                Deadline: <b style={{ color: '#e2e8f0' }}>{dateTime(compliance.deadlineAt)}</b>
+              <p style={{ margin: 0, fontSize: '12.5px', color: 'rgba(244, 244, 245, 0.58)' }}>
+                Deadline: <b style={{ color: '#f4f4f5' }}>{dateTime(compliance.deadlineAt)}</b>
               </p>
             ) : null}
             {compliance.enforced ? (
-              <p style={{ margin: 0, fontSize: '12.5px', color: '#94a3b8' }}>
+              <p style={{ margin: 0, fontSize: '12.5px', color: 'rgba(244, 244, 245, 0.58)' }}>
                 Your events and team slots are released. Fix the request above, then re-select your
                 events and team from this page.
               </p>
@@ -1522,21 +1710,21 @@ export function PortalRegistration() {
                   fontWeight: '700',
                   letterSpacing: '0.08em',
                   textTransform: 'uppercase',
-                  color: '#fbbf24',
+                  color: '#d6bd8f',
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '6px',
                 }}
               >
-                <AlertTriangle size={14} /> Action required · Documents need correction
+                <CautionIcon size={14} /> Action required · Documents need correction
               </span>
-              <p style={{ margin: 0, fontSize: '14px', color: '#e2e8f0', lineHeight: 1.6 }}>
+              <p style={{ margin: 0, fontSize: '14px', color: '#f4f4f5', lineHeight: 1.6 }}>
                 {canResubmitDocs
                   ? 'The registration desk asked for corrections before your pass can be confirmed. Re-upload the highlighted documents below, then request re-verification.'
                   : 'The registration desk asked for corrections, but re-uploads are closed for this edition. Contact the helpdesk for help.'}
               </p>
               {registration.rejectionReason ? (
-                <p style={{ margin: 0, fontSize: '13px', color: '#fbbf24' }}>
+                <p style={{ margin: 0, fontSize: '13px', color: '#d6bd8f' }}>
                   Desk note: {registration.rejectionReason}
                 </p>
               ) : null}
@@ -1552,7 +1740,7 @@ export function PortalRegistration() {
                 style={{
                   padding: '24px',
                   background: 'linear-gradient(135deg, rgba(2, 132, 199, 0.16) 0%, rgba(15, 23, 42, 0.75) 100%)',
-                  border: '1px solid rgba(56, 189, 248, 0.4)',
+                  border: '1px solid rgba(212, 175, 55, 0.34)',
                   borderRadius: '16px',
                   boxShadow: '0 8px 32px rgba(2, 132, 199, 0.16)',
                   display: 'flex',
@@ -1568,7 +1756,7 @@ export function PortalRegistration() {
                         fontWeight: '700',
                         letterSpacing: '0.08em',
                         textTransform: 'uppercase',
-                        color: '#38bdf8',
+                        color: '#d8c08c',
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '6px',
@@ -1576,10 +1764,10 @@ export function PortalRegistration() {
                     >
                       <Sparkles size={14} /> Next Step · Convention Programme
                     </span>
-                    <h2 style={{ fontSize: '20px', fontWeight: '700', color: '#f8fafc', margin: '6px 0 6px 0' }}>
+                    <h2 style={{ fontSize: '20px', fontWeight: '700', color: '#f4f4f5', margin: '6px 0 6px 0' }}>
                       {includedHeading}
                     </h2>
-                    <p style={{ margin: 0, fontSize: '14px', color: '#cbd5e1', lineHeight: '1.6', maxWidth: '680px' }}>
+                    <p style={{ margin: 0, fontSize: '14px', color: 'rgba(244, 244, 245, 0.74)', lineHeight: '1.6', maxWidth: '680px' }}>
                       {includedRule}
                     </p>
                   </div>
@@ -1602,109 +1790,131 @@ export function PortalRegistration() {
                     paddingTop: '12px',
                     borderTop: '1px solid rgba(255, 255, 255, 0.08)',
                     fontSize: '12.5px',
-                    color: '#94a3b8',
+                    color: 'rgba(244, 244, 245, 0.58)',
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ color: '#38bdf8', fontWeight: '700' }}>✓</span> {includedCountStat}
+                    <span style={{ color: '#d8c08c', fontWeight: '700' }}>✓</span> {includedCountStat}
                   </div>
                   {includedCapLabel ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span style={{ color: '#38bdf8', fontWeight: '700' }}>✓</span> {includedCapLabel} Total Included Value
+                      <span style={{ color: '#d8c08c', fontWeight: '700' }}>✓</span> {includedCapLabel} Total Included Value
                     </div>
                   ) : null}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ color: '#38bdf8', fontWeight: '700' }}>✓</span> Extra events booked at add-on price
+                    <span style={{ color: '#d8c08c', fontWeight: '700' }}>✓</span> Extra events booked at add-on price
                   </div>
                 </div>
               </div>
             );
           })()}
           <div
-            className="panel bezel"
-            style={{
-              padding: 'clamp(20px, 3vw, 32px)',
-              background: 'linear-gradient(135deg, rgba(17, 24, 39, 0.95), rgba(9, 12, 20, 0.98))',
-              border: '1px solid rgba(56, 189, 248, 0.3)',
-              borderRadius: '16px',
-            }}
+            className="panel bezel px-ticket"
+            style={{ padding: 'clamp(18px, 3vw, 28px)' }}
           >
-            <div className="ticket-card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px' }}>
-              <div>
+            <div className="ticket-card-header">
+              <div className="ticket-identity">
                 <Eyebrow>OFFICIAL ENTRY TICKET</Eyebrow>
                 <h1 style={{ fontSize: 'clamp(24px, 4vw, 32px)', margin: '4px 0 8px 0', letterSpacing: '-0.02em', color: '#fff' }}>
                   {registration.registrationNumber}
                 </h1>
-                <p style={{ margin: 0, color: '#94a3b8', fontSize: '15px' }}>
-                  <b style={{ color: '#f8fafc' }}>{registration.fullName}</b> · {registration.collegeName}
+                <p style={{ margin: 0, color: 'rgba(244, 244, 245, 0.58)', fontSize: '15px' }}>
+                  <b style={{ color: '#f4f4f5' }}>{registration.fullName}</b> · {registration.collegeName}
                 </p>
-                <div style={{ display: 'flex', gap: '8px', marginTop: '12px', flexWrap: 'wrap' }}>
-                  <Badge tone="good">Paid · {money(registration.feePaise)}</Badge>
-                  <StatusPill value={registration.verificationStatus} />
-                  <Badge tone="muted">{registration.category?.name}</Badge>
+                <p className="ticket-tier">{registration.category?.name}</p>
+                <div className="ticket-meta">
+                  <span className="ticket-meta__paid">
+                    <span className="ticket-meta__paid-label">Paid</span>
+                    <b className="ticket-meta__amount">{money(registration.feePaise)}</b>
+                  </span>
                 </div>
               </div>
 
               {/* QR Code Box */}
               <div
+                className="ticket-qrbox"
                 style={{
                   background: '#ffffff',
-                  padding: '12px',
-                  borderRadius: '12px',
+                  padding: '10px',
+                  borderRadius: '10px',
+                  border: '1px solid rgba(212, 175, 55, 0.35)',
                   textAlign: 'center',
-                  boxShadow: '0 4px 16px rgba(0, 0, 0, 0.25)',
                 }}
               >
-                <div style={{ width: '130px', height: '130px', display: 'grid', placeItems: 'center' }}>
+                <div
+                  className="ticket-qrbox__code"
+                  style={{ width: '130px', height: '130px', display: 'grid', placeItems: 'center' }}
+                >
                   {passTicket?.token ? (
                     <BrandedQr value={passTicket.token} title="QR entry pass" />
                   ) : (
                     <QrCode size={110} color="#0f172a" />
                   )}
                 </div>
-                <small style={{ color: '#475569', fontSize: '11px', fontWeight: '600', display: 'block', marginTop: '4px' }}>
-                  Scan at Entry Desk
-                </small>
+                <small className="ticket-qrbox__caption">Scan at Entry Desk</small>
               </div>
+
+              <ol
+                className={`ticket-steps${rail.tone === 'bad' ? ' is-bad' : ''}`}
+                style={{ '--fill': rail.fill }}
+                aria-label={`Pass progress: ${rail.purchaseLabel}, ${rail.reviewLabel}, ${rail.outcomeLabel}`}
+              >
+                <li className={`ticket-step is-${rail.purchase}`}>
+                  <span className="ticket-step__marker" aria-hidden="true" />
+                  <span className="ticket-step__label">{rail.purchaseLabel}</span>
+                </li>
+                <li
+                  className={`ticket-step is-${rail.review}`}
+                  aria-current={rail.review === 'active' ? 'step' : undefined}
+                  title={
+                    STATE_LABELS[verifyState] ||
+                    verifyState ||
+                    rail.reviewLabel
+                  }
+                >
+                  <span className="ticket-step__marker" aria-hidden="true" />
+                  <span className="ticket-step__label">{rail.reviewLabel}</span>
+                </li>
+                <li className={`ticket-step is-${rail.outcome}`}>
+                  <span className="ticket-step__marker" aria-hidden="true" />
+                  <span className="ticket-step__label">{rail.outcomeLabel}</span>
+                </li>
+              </ol>
             </div>
 
-            <hr style={{ border: 'none', borderTop: '1px solid rgba(255, 255, 255, 0.1)', margin: '24px 0' }} />
+            <hr className="ticket-divider" />
+
+            {verifyState === 'resubmission_required' ? (
+              <div className="ticket-banner is-bad" role="status">
+                <span className="ticket-banner__icon" aria-hidden="true">
+                  <CautionIcon size={16} strokeWidth={1.9} />
+                </span>
+                <div className="ticket-banner__copy">
+                  <b>Documents need attention</b>
+                  <p>
+                    Re-upload the flagged files under Verification documents. Perks unlock once the desk approves them.
+                  </p>
+                </div>
+              </div>
+            ) : null}
 
             {/* Perk list reads as confirmed only after the desk approves the
-                pass. While verification is pending or documents were flagged,
-                the same items show as "activates after approval" instead of
-                promising benefits the pass cannot guarantee yet. */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '14px' }}>
-              {[
-                'Full 2-Day Access',
-                'Lunch Included (Both Days)',
-                'Competition Entry',
-                'Delegate Kit & Digital QR ID',
-              ].map((perk) => (
-                <div key={perk} style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                  {perksConfirmed ? (
-                    <Check color="#38bdf8" size={18} strokeWidth={2.5} />
-                  ) : (
-                    <ShieldCheck color="#f59e0b" size={18} strokeWidth={2.2} />
-                  )}
-                  <span style={{ fontSize: '14px', color: perksConfirmed ? '#cbd5e1' : '#94a3b8' }}>
-                    {perk}
-                  </span>
+                pass. Each perk keeps its own icon so the row carries meaning. */}
+            <div className={`ticket-perks${perksConfirmed ? '' : ' is-locked'}`}>
+              {TICKET_PERKS.map(({ icon: PerkIcon, label }) => (
+                <div className="ticket-perk" key={label}>
+                  <PerkIcon size={17} strokeWidth={1.6} aria-hidden="true" />
+                  <span>{label}</span>
                 </div>
               ))}
             </div>
-            {!perksConfirmed ? (
-              <p style={{ margin: '14px 0 0 0', fontSize: '13px', color: '#f59e0b', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <ShieldCheck size={15} /> These perks activate once the registration desk approves your documents.
-              </p>
-            ) : null}
 
             <div className="portal-nav-actions" style={{ display: 'flex', gap: '12px', marginTop: '28px', flexWrap: 'wrap' }}>
               <Button to="/portal/select-events" icon={ArrowRight}>
                 Select Included Events &amp; Workshops
               </Button>
-              <Button onClick={() => setShowIdCard(true)} variant="secondary" icon={IdCard}>
-                View & Print ID Card
+              <Button onClick={() => setShowIdCard(true)} variant="ghost" icon={IdCard}>
+                View &amp; Print ID Card
               </Button>
               <Button
                 onClick={() => {
@@ -1734,22 +1944,36 @@ export function PortalRegistration() {
 
           {/* Uploaded Documents Status */}
           <Panel>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
-              <div>
+            <div className="doc-section-head">
+              <div className="doc-section-head__copy">
                 <Eyebrow>VERIFICATION DOCUMENTS</Eyebrow>
                 <p className="muted" style={{ margin: '4px 0 0 0', fontSize: '13px' }}>
                   Uploaded documents are safely stored and verified by NSSCE registration staff.
                 </p>
               </div>
-              {missingCount > 0 ? (
-                <Badge tone="bad">
-                  {missingCount} document{missingCount === 1 ? '' : 's'} need correction
-                </Badge>
-              ) : needsResubmission ? (
-                <Badge tone="warn">Corrections requested</Badge>
-              ) : (
-                <Badge tone="good">All Uploaded</Badge>
-              )}
+              <div className="doc-section-head__status">
+                {missingCount > 0 ? (
+                  <span className="doc-progress is-warn">
+                    <AlertTriangle size={14} strokeWidth={1.75} aria-hidden="true" />
+                    <span>
+                      {missingCount} document{missingCount === 1 ? '' : 's'} missing
+                    </span>
+                  </span>
+                ) : needsResubmission ? (
+                  <span className="doc-progress is-warn">
+                    <AlertTriangle size={14} strokeWidth={1.75} aria-hidden="true" />
+                    <span>Corrections requested</span>
+                  </span>
+                ) : (
+                  <span className="doc-progress is-ok" title={`${uploadedCount} of ${requirements.length} documents uploaded`}>
+                    <Check size={16} strokeWidth={2} aria-hidden="true" />
+                    <b>
+                      {uploadedCount}/{requirements.length}
+                    </b>
+                    <span className="sr-only">documents uploaded</span>
+                  </span>
+                )}
+              </div>
             </div>
 
             <div style={{ display: 'grid', gap: '12px' }}>
@@ -1772,16 +1996,16 @@ export function PortalRegistration() {
                     }}
                   >
                     <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-                      <FileCheck2 color={flagged ? '#fbbf24' : '#38bdf8'} size={20} />
+                      <FileCheck2 color={flagged ? '#d6bd8f' : '#d8c08c'} size={20} />
                       <div>
                         <b style={{ fontSize: '14px' }}>{req.label}</b>
                         {flagged ? (
-                          <small style={{ display: 'block', color: '#fbbf24', fontSize: '12px' }}>
+                          <small style={{ display: 'block', color: '#d6bd8f', fontSize: '12px' }}>
                             The desk asked for a corrected version of this document
                           </small>
                         ) : null}
                         {doc && !flagged ? (
-                          <small style={{ display: 'block', color: '#94a3b8', fontSize: '12px' }}>
+                          <small style={{ display: 'block', color: 'rgba(244, 244, 245, 0.58)', fontSize: '12px' }}>
                             {doc.originalName} ({fileSize(doc.sizeBytes)})
                           </small>
                         ) : null}
@@ -1792,7 +2016,7 @@ export function PortalRegistration() {
                         type="button"
                         className="table-action"
                         onClick={() => setPreview(doc)}
-                        style={{ background: 'transparent', border: 'none', color: '#38bdf8', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}
+                        style={{ background: 'transparent', border: 'none', color: '#d8c08c', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}
                       >
                         <Eye size={14} /> View Document
                       </button>
@@ -1811,16 +2035,26 @@ export function PortalRegistration() {
         /* ======================================================================= */
         <div style={{ display: 'grid', gap: '20px' }}>
           <Panel>
-            <Eyebrow>{isRefundDone ? 'REGISTRATION REFUNDED' : 'REGISTRATION REJECTED'}</Eyebrow>
+            <Eyebrow>
+              {isRefundDone
+                ? 'REGISTRATION REFUNDED'
+                : isCancelled
+                  ? 'REGISTRATION CANCELLED'
+                  : 'REGISTRATION REJECTED'}
+            </Eyebrow>
             <h2 style={{ fontSize: 'clamp(22px, 3.5vw, 28px)', margin: '4px 0 8px 0', color: '#fff' }}>
               {isRefundDone
                 ? 'Your convention pass has been refunded'
-                : 'Your convention pass was not approved'}
+                : isCancelled
+                  ? 'Your registration was cancelled'
+                  : 'Your convention pass was not approved'}
             </h2>
-            <p style={{ margin: 0, color: '#94a3b8', fontSize: '14px', lineHeight: 1.6, maxWidth: '680px' }}>
+            <p style={{ margin: 0, color: 'rgba(244, 244, 245, 0.58)', fontSize: '14px', lineHeight: 1.6, maxWidth: '680px' }}>
               {isRefundDone
                 ? 'The registration desk refunded this pass, so it no longer grants entry. Your payment receipt stays available.'
-                : 'The registration desk rejected this pass, so it no longer grants entry and its QR code has been deactivated. Your payment receipt stays available.'}
+                : isCancelled
+                  ? 'Your registration was cancelled and a refund is in progress. The pass no longer grants entry. Your payment receipt stays available.'
+                  : 'The registration desk rejected this pass, so it no longer grants entry and its QR code has been deactivated. Your payment receipt stays available.'}
             </p>
             {registration.rejectionReason ? (
               <div
@@ -1835,11 +2069,11 @@ export function PortalRegistration() {
                   lineHeight: 1.6,
                 }}
               >
-                <b style={{ color: '#f87171' }}>Reason:</b> {registration.rejectionReason}
+                <b style={{ color: '#d9a3a6' }}>Reason:</b> {registration.rejectionReason}
               </div>
             ) : null}
             {registration.refundStatus && registration.refundStatus !== 'not_initiated' ? (
-              <p style={{ margin: '12px 0 0 0', fontSize: '13px', color: '#94a3b8', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <p style={{ margin: '12px 0 0 0', fontSize: '13px', color: 'rgba(244, 244, 245, 0.58)', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 Refund status: <StatusPill value={registration.refundStatus} />
               </p>
             ) : null}
@@ -2072,20 +2306,32 @@ export function PortalRegistration() {
                   borderRadius: '10px',
                   border: '1px solid rgba(255, 255, 255, 0.1)',
                   background: 'rgba(255, 255, 255, 0.03)',
-                  cursor: 'pointer',
+                  cursor: stayEnabled && !stayAvailable ? 'not-allowed' : 'pointer',
+                  opacity: stayEnabled && !stayAvailable ? 0.6 : 1,
                   fontSize: '13.5px',
                 }}
               >
                 <input
                   type="checkbox"
                   checked={Boolean(form.needsAccommodation)}
+                  disabled={stayEnabled && !stayAvailable}
                   onChange={(e) => setForm({ ...form, needsAccommodation: e.target.checked })}
                   style={{ marginTop: '2px' }}
                 />
                   <span>
                     I need hostel accommodation during the convention
+                    {stayEnabled && stayAvailable && stayFeePaise > 0
+                      ? ` (${money(stayFeePaise)})`
+                      : ''}
+                    {stayEnabled && !stayAvailable ? ' (sold out)' : ''}
                     <span className="muted" style={{ display: 'block', fontSize: '12px' }}>
-                      Tick this and the accommodation desk will contact you. It is not charged here.
+                      {stayEnabled
+                        ? stayAvailable
+                          ? stayFeePaise > 0
+                            ? `Add ${money(stayFeePaise)} to your bill. The accommodation desk will contact you.`
+                            : 'Free stay. The accommodation desk will contact you.'
+                          : 'All stay beds are taken right now. Untick to continue without accommodation.'
+                        : 'Tick this and the accommodation desk will contact you. It is not charged here.'}
                     </span>
                   </span>
                 </label>
@@ -2097,10 +2343,10 @@ export function PortalRegistration() {
                   <span>02 / MANDATORY DOCUMENTS</span>
                   <Upload size={15} strokeWidth={1.8} />
                 </div>
-                <h3 style={{ fontSize: '18px', lineHeight: '1.4', margin: '0 0 6px 0', color: '#f8fafc' }}>
+                <h3 style={{ fontSize: '18px', lineHeight: '1.4', margin: '0 0 6px 0', color: '#f4f4f5' }}>
                   Upload Verification IDs
                 </h3>
-                <p className="muted" style={{ fontSize: '13px', margin: '0 0 20px 0', color: '#94a3b8' }}>
+                <p className="muted" style={{ fontSize: '13px', margin: '0 0 20px 0', color: 'rgba(244, 244, 245, 0.58)' }}>
                   ID cards and membership proof: PDF, JPG or PNG under 500 KB. Passport photo: JPG,
                   PNG or WEBP under <b>100 KB</b>. Please compress your files before uploading.
                 </p>
@@ -2150,11 +2396,11 @@ export function PortalRegistration() {
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
                   {!isFormComplete ? (
-                    <span style={{ fontSize: '13px', color: '#f59e0b', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ fontSize: '13px', color: '#d6bd8f', display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <AlertTriangle size={15} /> All attendee details, including date of birth, are mandatory
                     </span>
                   ) : missingCount > 0 ? (
-                    <span style={{ fontSize: '13px', color: '#f59e0b', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ fontSize: '13px', color: '#d6bd8f', display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <AlertTriangle size={15} /> Upload {missingCount} required ID document(s) to continue
                     </span>
                   ) : null}
@@ -2213,7 +2459,7 @@ export function PortalRegistration() {
                           ? Math.round((fee * bps) / 10000)
                           : 0;
                       return pFee > 0 ? (
-                        <p style={{ margin: '6px 0 0 0', color: '#94a3b8', fontSize: '12.5px' }}>
+                        <p style={{ margin: '6px 0 0 0', color: 'rgba(244, 244, 245, 0.58)', fontSize: '12.5px' }}>
                           Base: {money(fee)} + Platform Fee ({(bps / 100).toFixed(bps % 100 ? 2 : 0)}%):{' '}
                           {money(pFee)} = <b style={{ color: '#fff' }}>{money(fee + pFee)}</b>
                         </p>
@@ -2226,14 +2472,14 @@ export function PortalRegistration() {
                       Attendee Details
                     </span>
                     <h4 style={{ fontSize: '16px', margin: '6px 0 0 0', color: '#fff' }}>{form.fullName}</h4>
-                    <p style={{ margin: '4px 0 0 0', color: '#cbd5e1', fontSize: '13px' }}>{form.collegeName}</p>
-                    <p style={{ margin: '2px 0 0 0', color: '#94a3b8', fontSize: '12px' }}>
+                    <p style={{ margin: '4px 0 0 0', color: 'rgba(244, 244, 245, 0.74)', fontSize: '13px' }}>{form.collegeName}</p>
+                    <p style={{ margin: '2px 0 0 0', color: 'rgba(244, 244, 245, 0.58)', fontSize: '12px' }}>
                       {form.branch} · {form.yearOfStudy} · {form.phone}
                       {form.city || form.stateName
                         ? ` · ${[form.city, form.stateName].filter(Boolean).join(', ')}`
                         : ''}
                     </p>
-                    <p style={{ margin: '2px 0 0 0', color: '#94a3b8', fontSize: '12px' }}>
+                    <p style={{ margin: '2px 0 0 0', color: 'rgba(244, 244, 245, 0.58)', fontSize: '12px' }}>
                       {genderLabel(form.gender) || 'Gender not answered'} ·{' '}
                       {foodLabel(form.foodPreference) || 'Meal not answered'} ·{' '}
                       {form.needsAccommodation ? 'Needs accommodation' : 'No accommodation'}
@@ -2246,7 +2492,7 @@ export function PortalRegistration() {
                     </span>
                     <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                       {requirements.map((req) => (
-                        <span key={req.type} style={{ fontSize: '13px', color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: '7px' }}>
+                        <span key={req.type} style={{ fontSize: '13px', color: '#f4f4f5', display: 'flex', alignItems: 'center', gap: '7px' }}>
                           <Check size={14} color="#f5d061" /> {req.label}
                         </span>
                       ))}
@@ -2269,24 +2515,32 @@ export function PortalRegistration() {
                   return (
                     <>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                        {pFee > 0 ? (
+                        {stayCharge > 0 || pFee > 0 ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', paddingBottom: '8px', borderBottom: '1px dashed rgba(255,255,255,0.1)' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', color: '#94a3b8' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', color: 'rgba(244, 244, 245, 0.58)' }}>
                               <span>Pass Fee</span>
-                              <span>{money(fee)}</span>
+                              <span>{money(fee - stayCharge)}</span>
                             </div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', color: '#94a3b8' }}>
-                              <span>Platform Fee ({pctLabel}%)</span>
-                              <span>{money(pFee)}</span>
-                            </div>
+                            {stayCharge > 0 ? (
+                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', color: 'rgba(244, 244, 245, 0.58)' }}>
+                                <span>Hostel stay</span>
+                                <span>{money(stayCharge)}</span>
+                              </div>
+                            ) : null}
+                            {pFee > 0 ? (
+                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', color: 'rgba(244, 244, 245, 0.58)' }}>
+                                <span>Platform Fee ({pctLabel}%)</span>
+                                <span>{money(pFee)}</span>
+                              </div>
+                            ) : null}
                           </div>
                         ) : null}
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
                           <div>
-                            <span style={{ fontSize: '15px', fontWeight: '500', color: '#cbd5e1', display: 'block' }}>
+                            <span style={{ fontSize: '15px', fontWeight: '500', color: 'rgba(244, 244, 245, 0.74)', display: 'block' }}>
                               Total Payable
                             </span>
-                            <span style={{ fontSize: '11.5px', color: '#64748b' }}>
+                            <span style={{ fontSize: '11.5px', color: 'rgba(244, 244, 245, 0.5)' }}>
                               Any payment gateway / bank charges, if applicable, are shown in Razorpay checkout.
                             </span>
                           </div>
@@ -2300,18 +2554,18 @@ export function PortalRegistration() {
                       <div className="portal-reg-terms">
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
                           <ShieldCheck size={16} color="#f5d061" />
-                          <b style={{ color: '#f8fafc', fontSize: '13px' }}>Payment Charges, Refund &amp; Safety Terms</b>
+                          <b style={{ color: '#f4f4f5', fontSize: '13px' }}>Payment Charges, Refund &amp; Safety Terms</b>
                         </div>
-                        <p style={{ margin: '0 0 6px 0', fontSize: '12px', color: '#cbd5e1', lineHeight: '1.5' }}>
+                        <p style={{ margin: '0 0 6px 0', fontSize: '12px', color: 'rgba(244, 244, 245, 0.74)', lineHeight: '1.5' }}>
                           • <b>Platform &amp; Razorpay Charges:</b>{' '}
                           {pFee > 0
                             ? `Your total (${money(payableTotal)}) includes a ${pctLabel}% platform fee (${money(pFee)}). Standard Razorpay payment gateway or convenience charges may apply separately at checkout depending on your payment method. Platform and gateway charges are non-refundable once settled.`
                             : `Payments are processed securely via Razorpay (UPI, cards, netbanking). Standard Razorpay payment gateway or convenience charges may apply at checkout depending on your payment method and are non-refundable once settled.`}
                         </p>
-                        <p style={{ margin: '0 0 6px 0', fontSize: '12px', color: '#94a3b8', lineHeight: '1.5' }}>
+                        <p style={{ margin: '0 0 6px 0', fontSize: '12px', color: 'rgba(244, 244, 245, 0.58)', lineHeight: '1.5' }}>
                           • <b>Cancellation &amp; Refund:</b> If your uploaded credentials are found invalid, mismatched, or duplicate, your registration may be cancelled and the eligible pass amount refunded to your source account within 5–7 working days.
                         </p>
-                        <p style={{ margin: 0, fontSize: '12px', color: '#fbbf24', lineHeight: '1.5' }}>
+                        <p style={{ margin: 0, fontSize: '12px', color: '#d6bd8f', lineHeight: '1.5' }}>
                           • <b>Avoid Double Charges:</b> Do not refresh, close, or navigate back while Razorpay is processing. If an amount is debited and confirmation is delayed, wait 2 minutes or check your email receipt before retrying.
                         </p>
                       </div>
@@ -2337,20 +2591,20 @@ export function PortalRegistration() {
                   style={{ marginTop: '3px' }}
                 />
                 <span>
-                  <b style={{ color: '#f8fafc' }}>
+                  <b style={{ color: '#f4f4f5' }}>
                     I confirm my details and documents match my college ID, and I accept the{' '}
                     <a
                       href="/portal/instructions"
                       target="_blank"
                       rel="noreferrer"
                       onClick={(e) => e.stopPropagation()}
-                      style={{ color: '#38bdf8', textDecoration: 'underline' }}
+                      style={{ color: '#d8c08c', textDecoration: 'underline' }}
                     >
                       instructions &amp; policies
                     </a>
                     .
                   </b>
-                  <span style={{ display: 'block', fontSize: '12px', color: '#94a3b8', marginTop: '2px' }}>
+                  <span style={{ display: 'block', fontSize: '12px', color: 'rgba(244, 244, 245, 0.58)', marginTop: '2px' }}>
                     Details cannot be edited after payment; corrections require the organiser desk.
                   </span>
                 </span>
@@ -2392,10 +2646,10 @@ export function PortalRegistration() {
               </div>
 
               <div style={{ textAlign: 'center', marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <small style={{ color: '#64748b', fontSize: '11.5px' }}>
+                <small style={{ color: 'rgba(244, 244, 245, 0.5)', fontSize: '11.5px' }}>
                   🔒 256-Bit SSL Encrypted · Supported via UPI (Google Pay, PhonePe, Paytm), Cards &amp; Netbanking.
                 </small>
-                <small style={{ color: '#94a3b8', fontSize: '11px' }}>
+                <small style={{ color: 'rgba(244, 244, 245, 0.58)', fontSize: '11px' }}>
                   Registration may be cancelled and refunded if the uploaded documents are invalid or unverified by NSSCE organisers.
                 </small>
               </div>
@@ -2457,7 +2711,7 @@ export function PortalRegistration() {
               justifyContent: 'center',
             }}
           >
-            <Button onClick={() => window.print()} icon={Printer} variant="primary">
+            <Button onClick={printWhenReady} icon={Printer} variant="primary">
               Download PDF / Print
             </Button>
             <Button onClick={() => setShowIdCard(false)} variant="ghost">
@@ -2499,228 +2753,67 @@ export function PortalRegistration() {
         title={`${edition?.name || 'Parallax 2027'} · Official Payment Receipt`}
         onClose={() => setShowReceipt(false)}
         wide
+        paperWidth={1180}
         eyebrow="RECEIPT &amp; CONFIRMATION"
       >
         <div className="px-receipt-stage">
-          <div className="px-receipt-card px-printable-target">
-            <div className="px-receipt-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-                <img src={LOGO} alt="Parallax" style={{ height: '32px', width: 'auto', objectFit: 'contain' }} />
-                <div className="px-receipt-title">
-                  <h2 style={{ color: '#0f172a', margin: 0, fontSize: '18px', fontWeight: 800 }}>
-                    {(edition?.name || 'Parallax 2027').toUpperCase()} · PAYMENT RECEIPT
-                  </h2>
-                  <p style={{ margin: '3px 0 0 0', fontSize: '11px', color: '#475569' }}>25th Annual State Student Convention · ISTE Kerala Section &amp; NSSCE Palakkad</p>
+          <ReceiptPrinter.Root stage={receiptStage} reduced={receiptReduced}>
+            <ReceiptPrinter.Machine>
+              <ReceiptPrinter.Header>
+                <span className="rp-logo" aria-hidden="true" />
+                <button type="button" className="rp-print no-print" onClick={printWhenReady} disabled={receiptStage !== 'complete'}>
+                  <span className="rp-print-face">
+                    <Printer size={13} strokeWidth={2.4} />
+                    Print
+                  </span>
+                </button>
+              </ReceiptPrinter.Header>
+              <ReceiptPrinter.Screen>
+                <div className="rp-screen-main">
+                  <div className="rp-screen-title-wrap">
+                    <p className="rp-screen-title">{registration?.registrationNumber || edition?.name || 'Parallax 2027'}</p>
+                    <p className="rp-screen-sub">
+                      {extraPayments.length ? `${extraPayments.length} add-on${extraPayments.length === 1 ? '' : 's'}` : 'Convention pass'}
+                    </p>
+                  </div>
+                  <div className="rp-screen-total">
+                    <span>Total</span>
+                    <b>{money(receiptTotalPaise)}</b>
+                  </div>
                 </div>
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <img src={ISTE} alt="ISTE" style={{ height: '20px', width: 'auto' }} />
-                  <img src={NSSCE} alt="NSSCE" style={{ height: '20px', width: 'auto' }} />
-                </div>
-                <span
-                  className={`badge ${isRefundDone ? 'bad' : 'good'}`}
-                  style={{ fontSize: '12px', fontWeight: '700' }}
-                >
-                  {isRefundDone ? '⟲ REFUNDED' : '✓ PAID & CONFIRMED'}
-                </span>
-                <p style={{ margin: 0, fontSize: '11px', color: '#64748b', fontFamily: 'monospace' }}>
-                  {registration?.paidAt ? dateTime(registration.paidAt) : 'Confirmed'}
-                </p>
-              </div>
-            </div>
+                <ReceiptPrinter.Status />
+              </ReceiptPrinter.Screen>
+            </ReceiptPrinter.Machine>
 
-            <div className="px-receipt-meta-grid">
-              <div className="px-receipt-meta-item">
-                <small>RECEIPT REF</small>
-                <b>{registration?.registrationNumber}</b>
-              </div>
-              <div className="px-receipt-meta-item">
-                <small>PAYMENT ID</small>
-                <b>{registration?.transactionId || '—'}</b>
-              </div>
-              <div className="px-receipt-meta-item">
-                <small>ORDER ID</small>
-                <b>{passOrder?.gatewayOrderId || passOrder?.id || '—'}</b>
-              </div>
-              <div className="px-receipt-meta-item">
-                <small>PAID ON</small>
-                <b>{registration?.paidAt ? dateTime(registration.paidAt) : '—'}</b>
-              </div>
-              <div className="px-receipt-meta-item">
-                <small>CATEGORY</small>
-                <b>{registration?.category?.name || 'Delegate'}</b>
-              </div>
-              <div className="px-receipt-meta-item">
-                <small>VERIFICATION</small>
-                <b style={{ textTransform: 'capitalize' }}>
-                  {registration?.verificationStatus?.replace('_', ' ') || 'Pending'}
-                </b>
-              </div>
-            </div>
+            <ReceiptPrinter.Output>
+              <ReceiptPrinter.Paper>
+                <BillReceiptContent
+                  editionName={edition?.name || 'Parallax 2027'}
+                  registrationNumber={registration?.registrationNumber}
+                  attendeeName={registration?.fullName}
+                  attendeeCollege={registration?.collegeName}
+                  attendeeEmail={registration?.email || user?.email || ''}
+                  attendeePhone={registration?.phone || user?.phone || ''}
+                  accountId={registration?.payerUserId || user?.id || ''}
+                  categoryName={registration?.category?.name}
+                  verificationStatus={registration?.verificationStatus}
+                  paidAt={registration?.paidAt}
+                  isPaid
+                  isRefunded={isRefundDone}
+                  lines={billLines}
+                  totalPaise={receiptTotalPaise}
+                  refundedPaise={billRefundedPaise}
+                  refundPendingPaise={billRefundPendingPaise}
+                  netPaise={Math.max(0, receiptTotalPaise - billRefundedPaise)}
+                  references={billReferences}
+                />
 
-            <table className="px-receipt-table">
-              <thead>
-                <tr>
-                  <th>Item Description</th>
-                  <th>Attendee</th>
-                  <th>Status</th>
-                  <th style={{ textAlign: 'right' }}>Amount (INR)</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>
-                    <b>{registration?.category?.name || `${edition?.name || 'Parallax 2027'} Convention Pass`}</b>
-                    <div style={{ fontSize: '11px', color: '#64748b' }}>
-                      2-Day Access, Keynotes, Included Competitions, Lunch Voucher
-                    </div>
-                  </td>
-                  <td>
-                    <div>{registration?.fullName}</div>
-                    <div style={{ fontSize: '11px', color: '#64748b' }}>{registration?.collegeName}</div>
-                  </td>
-                  <td>
-                    <span style={{ color: isRefundDone ? '#dc2626' : '#16a34a', fontWeight: '700' }}>
-                      {isRefundDone ? 'REFUNDED' : 'PAID'}
-                    </span>
-                  </td>
-                  <td style={{ textAlign: 'right', fontWeight: '700' }}>
-                    {money(passPaidPaise)}
-                  </td>
-                </tr>
-                {paidPlatformFeePaise > 0 ? (
-                  <tr>
-                    <td>
-                      <b>Platform Fee</b>
-                      <div style={{ fontSize: '11px', color: '#64748b' }}>
-                        Payment processing &amp; platform service charge
-                      </div>
-                    </td>
-                    <td>
-                      <div>{registration?.fullName}</div>
-                    </td>
-                    <td>
-                      <span style={{ color: isRefundDone ? '#dc2626' : '#16a34a', fontWeight: '700' }}>
-                        {isRefundDone ? 'REFUNDED' : 'PAID'}
-                      </span>
-                    </td>
-                    <td style={{ textAlign: 'right', fontWeight: '700' }}>
-                      {money(paidPlatformFeePaise)}
-                    </td>
-                  </tr>
-                ) : null}
-                {extraPayments.map((ticket) => {
-                  const lineStatus = paidLineStatus(ticket);
-                  return (
-                  <tr key={ticket.id}>
-                    <td>
-                      <b>{ticket.title || 'Add-on event'}</b>
-                      <div style={{ fontSize: '11px', color: '#64748b' }}>
-                        Paid add-on · {ticket.registrationNumber}
-                        {ticket.startsAt ? ` · ${date(ticket.startsAt)}` : ''}
-                      </div>
-                      <div className="px-receipt-txn" style={{ marginTop: '3px' }}>
-                        {ticket.paymentId || ticket.gatewayOrderId || 'Reference pending'}
-                      </div>
-                    </td>
-                    <td>
-                      <div>{registration?.fullName}</div>
-                      <div style={{ fontSize: '11px', color: '#64748b' }}>
-                        {registration?.collegeName}
-                      </div>
-                    </td>
-                    <td>
-                      <span style={{ color: lineStatus.color, fontWeight: '700' }}>{lineStatus.label}</span>
-                    </td>
-                    <td style={{ textAlign: 'right', fontWeight: '700' }}>
-                      {money(ticket.amountPaise || 0)}
-                    </td>
-                  </tr>
-                  );
-                })}
-                {extraPlatformFeePaise > 0 ? (
-                  <tr>
-                    <td>
-                      <b>Platform Fee (Events)</b>
-                      <div style={{ fontSize: '11px', color: '#64748b' }}>
-                        Payment processing &amp; platform service charge for event bookings
-                      </div>
-                    </td>
-                    <td>
-                      <div>{registration?.fullName}</div>
-                    </td>
-                    <td>
-                      <span style={{ color: '#16a34a', fontWeight: '700' }}>PAID</span>
-                    </td>
-                    <td style={{ textAlign: 'right', fontWeight: '700' }}>
-                      {money(extraPlatformFeePaise)}
-                    </td>
-                  </tr>
-                ) : null}
-                <tr className="px-receipt-total-row">
-                  <td colSpan={3} style={{ textAlign: 'right', padding: '12px 4px' }}>
-                    Total Amount Paid
-                    {extraPayments.length ? ` (${extraPayments.length} add-on${extraPayments.length === 1 ? '' : 's'})` : ''}
-                    :
-                  </td>
-                  <td style={{ textAlign: 'right', padding: '12px 4px', color: '#0284c7' }}>
-                    {money(receiptTotalPaise)}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-
-            <div className="px-receipt-refs">
-              <h4>Transaction references</h4>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Item</th>
-                    <th>Gateway order ID</th>
-                    <th>Payment ID</th>
-                    <th style={{ textAlign: 'right' }}>Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {paymentRecords.map((record) => (
-                    <tr key={record.key}>
-                      <td>
-                        <b style={{ fontSize: '11px' }}>{record.label}</b>
-                        <div className="px-receipt-note">
-                          {record.sublabel ? `${record.sublabel} · ` : ''}
-                          {record.paidAt ? dateTime(record.paidAt) : 'Timestamp unavailable'}
-                          {record.testMode ? ' · test mode' : ''}
-                        </div>
-                      </td>
-                      <td>
-                        <span className="px-receipt-txn">{record.gatewayOrderId || '—'}</span>
-                      </td>
-                      <td>
-                        <span className="px-receipt-txn">{record.paymentId || '—'}</span>
-                      </td>
-                      <td style={{ textAlign: 'right', fontWeight: '700' }}>
-                        {money(record.amountPaise || 0)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '12px', fontSize: '11px', color: '#64748b', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-              <div>
-                <b>Issuer:</b> ISTE Student Chapter, NSS College of Engineering, Palakkad - 678008
-              </div>
-              <div>
-                Amounts include all applicable convention fees and event access privileges. Quote the
-                payment ID for any refund or reconciliation query.
-              </div>
-            </div>
-          </div>
+              </ReceiptPrinter.Paper>
+            </ReceiptPrinter.Output>
+          </ReceiptPrinter.Root>
 
           <div className="no-print" style={{ display: 'flex', gap: '12px', marginTop: '16px', flexWrap: 'wrap', justifyContent: 'center' }}>
-            <Button onClick={() => window.print()} icon={Printer} variant="primary">
+            <Button onClick={printWhenReady} disabled={receiptStage !== 'complete'} icon={Printer} variant="primary">
               Download PDF
             </Button>
             <Button onClick={() => setShowReceipt(false)} variant="ghost">

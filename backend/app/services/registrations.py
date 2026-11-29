@@ -1,5 +1,6 @@
 """Registrations: addon event booking, capacity checks and cancellations."""
 
+import logging
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -27,6 +28,8 @@ from app.services.audit import record
 from app.services.editions import accepting_bookings, aware, current_policy
 from app.services.events import capacity_usage, event_open
 from app.services.tickets import issue_for_registration, revoke_for_registration
+
+logger = logging.getLogger(__name__)
 
 CANCELLATION_CUTOFF_HOURS = 24
 
@@ -137,6 +140,20 @@ async def serialize_registrations(
                 reg_refund_info[r.id] = (best_status, taken)
 
     items = []
+    # Cancellation-request state for the whole list in one query: the portal must
+    # render the pending badge and decide whether to offer the button without
+    # asking the server per row.
+    from app.services import cancellation_requests as cancellation_service
+
+    latest_requests = await cancellation_service.requests_by_registration(
+        db, [r.id for r in registrations]
+    )
+    edition_cancellable = True
+    if registrations:
+        edition_cancellable = await cancellation_service.edition_allows(
+            db, registrations[0].edition_id
+        )
+    now = datetime.now(UTC)
     for r in registrations:
         event = await db.get(Event, r.event_id)
         cat = await db.get(EventCategory, event.category_id) if event else None
@@ -172,6 +189,29 @@ async def serialize_registrations(
             refund_status = "processing" if unsettled else "processed"
             refunded_paise = int(r.fee_paise or 0)
 
+        request_row = latest_requests.get(r.id)
+        block_code, block_message = _cancellation_block(
+            r,
+            event=event,
+            edition_cancellable=edition_cancellable,
+            open_request=request_row if request_row and request_row.status == "pending" else None,
+            now=now,
+        )
+        cancellation_view = None
+        if request_row is not None:
+            cancellation_view = {
+                "id": str(request_row.id),
+                "status": request_row.status,
+                "reason": request_row.reason,
+                "requestedAt": aware(request_row.created_at).isoformat()
+                if request_row.created_at
+                else None,
+                "decidedAt": aware(request_row.decided_at).isoformat()
+                if request_row.decided_at
+                else None,
+                "decisionNote": request_row.decision_note,
+            }
+
         items.append(
             RegistrationView(
                 id=r.id,
@@ -204,9 +244,40 @@ async def serialize_registrations(
                 billable=billable,
                 billing_role=("payer" if billable else "self"),
                 payer_user_id=payer_id,
+                cancellation_request=cancellation_view,
+                can_request_cancellation=block_code is None,
+                cancellation_block_reason=block_message,
             )
         )
     return items
+
+
+def _cancellation_block(
+    r: Registration,
+    *,
+    event: Event | None,
+    edition_cancellable: bool,
+    open_request,
+    now: datetime,
+) -> tuple[str | None, str | None]:
+    """Mirror of the server gate, for rendering only. The API re-checks."""
+    from app.services import cancellation_requests as cancellation_service
+
+    if r.status == "cancelled":
+        return "ALREADY_CANCELLED", cancellation_service.MSG_ALREADY
+    if not edition_cancellable:
+        return "CANCELLATIONS_CLOSED", cancellation_service.MSG_CLOSED
+    if event is not None and not bool(
+        getattr(event, "allow_participant_cancellation", True)
+    ):
+        return "EVENT_CANCELLATION_DISABLED", cancellation_service.MSG_EVENT_CLOSED
+    if open_request is not None:
+        return "REQUEST_ALREADY_OPEN", cancellation_service.MSG_OPEN
+    if event is not None and event.starts_at is not None:
+        starts = aware(event.starts_at)
+        if starts <= now + timedelta(hours=CANCELLATION_CUTOFF_HOURS):
+            return "CANCELLATION_CLOSED", cancellation_service.MSG_CUTOFF
+    return None, None
 
 
 async def _assert_capacity(db: AsyncSession, event: Event) -> None:
@@ -394,6 +465,15 @@ async def cancel_registration(
     user_id: uuid.UUID,
     registration_id: uuid.UUID,
     reason: str | None = None,
+    *,
+    # Desk approval of a participant request comes through this same function so
+    # there is one cancellation cascade: only the attribution, the refund reason
+    # code and the cutoff handling differ.
+    cancelled_by: str = "user",
+    refund_reason_code: str = "attendee_cancelled",
+    actor_id: uuid.UUID | None = None,
+    desk_approval: bool = False,
+    send_email: bool = True,
 ) -> dict[str, bool]:
     """Cancel one seat, and say whether this call is what cancelled it.
 
@@ -432,7 +512,7 @@ async def cancel_registration(
         refund_deadline_hours = int(rules.get("deadlineHours"))
     except (TypeError, ValueError):
         refund_deadline_hours = CANCELLATION_CUTOFF_HOURS
-    if entry is not None:
+    if entry is not None and not desk_approval:
         cutoff = datetime.now(UTC) + timedelta(hours=CANCELLATION_CUTOFF_HOURS)
         if entry <= cutoff:
             raise Conflict(
@@ -445,10 +525,17 @@ async def cancel_registration(
         and entry is not None
         and datetime.now(UTC) + timedelta(hours=refund_deadline_hours) <= entry
     )
+    # The desk may approve a request filed before the deadline after the window
+    # has closed, exactly as an admin cancellation would; the amount still comes
+    # from the same refundable basis and ceiling below.
+    if desk_approval:
+        refundable = True
     reg.status = "cancelled"
     reg.cancelled_at = datetime.now(UTC)
-    reg.cancelled_by = "user"
-    reg.cancellation_reason = reason or "Cancelled by attendee"
+    reg.cancelled_by = cancelled_by
+    reg.cancellation_reason = reason or (
+        "Cancelled by attendee" if cancelled_by == "user" else "Cancelled by the organisers"
+    )
     await revoke_for_registration(db, reg.id)
     # Close the unpaid checkout for this seat; otherwise it stayed payable and
     # a late payment re-confirmed the cancelled booking. Only expire a shared
@@ -491,7 +578,7 @@ async def cancel_registration(
                         RefundRow(
                             order_id=order.id,
                             amount_paise=refund_amt,
-                            reason_code="attendee_cancelled",
+                            reason_code=refund_reason_code,
                             reason_note=reason or "Cancelled by attendee before the deadline",
                             status="pending",
                         )
@@ -527,11 +614,15 @@ async def cancel_registration(
     await record(
         db,
         request,
-        actor_id=user_id,
+        actor_id=actor_id or user_id,
         action="registration.cancelled",
         resource_type="registration",
         resource_id=str(reg.id),
-        after={"reason": reason},
+        after={
+            "reason": reason,
+            "cancelledBy": cancelled_by,
+            "refundReasonCode": refund_reason_code,
+        },
     )
     from app.services.passes import drop_attendance
 
@@ -539,6 +630,24 @@ async def cancel_registration(
         db, user_id=user_id, edition_id=reg.edition_id, event_id=reg.event_id
     )
     await db.flush()
+    # Tell the attendee what the cancellation did to their ticket and money.
+    # A refund row may already be parked above; the email reports that state
+    # rather than promising a payment. Desk approval sends its own decision
+    # notification instead, so this is skipped to avoid two emails.
+    if send_email:
+        try:
+            from app.services import notifications as notification_service
+
+            await notification_service.seat_cancelled(
+                db,
+                reg,
+                cancelled_by=cancelled_by,
+                reason=reason,
+                refund_paise=int(reg.fee_paise or 0),
+                refund_pending=bool(reg.fee_paise and reg.fee_paise > 0),
+            )
+        except Exception as exc:  # noqa: BLE001 - mail must not fail the cancel
+            logger.warning("seat_cancel_email_failed reg=%s error=%s", reg.id, str(exc)[:200])
     return {"cancelled": True, "alreadyCancelled": False, "applied": True}
 
 

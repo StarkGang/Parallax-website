@@ -2,15 +2,30 @@ import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 're
 import {
   Link,
   Navigate,
+  NavLink,
   Route,
   Routes,
   useLocation,
   useNavigate,
   useParams,
 } from 'react-router-dom';
-import { ArrowUpRight, LogIn, Menu, X } from 'lucide-react';
+import {
+  ArrowUpRight,
+  ChevronRight,
+  LayoutDashboard,
+  LogIn,
+  LogOut,
+  Menu,
+  Ticket,
+  UserRound,
+  X,
+} from 'lucide-react';
 import { useAuth } from './lib/auth.jsx';
+import { usePortalAvatar } from './lib/portalAvatar.js';
+import { PORTAL_NAV } from './lib/portalNav.js';
 import { useSite } from './lib/site.jsx';
+import { useContent } from './lib/content.js';
+import { applyTheme } from './lib/theme.js';
 import { AppErrorBoundary, Button, ErrorBox, Loading } from './components/ui.jsx';
 import { initSmoothScroll, prefersReducedMotion } from './lib/motion.js';
 import { initButtonMicroInteractions } from './lib/motion/buttons.js';
@@ -73,8 +88,7 @@ function lazyWithRetry(load) {
   );
 }
 
-const lazyNamed = (load, name) =>
-  lazyWithRetry(() => load().then((m) => ({ default: m[name] })));
+const lazyNamed = (load, name) => lazyWithRetry(() => load().then((m) => ({ default: m[name] })));
 
 const PortalLayout = lazyNamed(() => import('./pages/Portal.jsx'), 'PortalLayout');
 const PortalProfile = lazyNamed(() => import('./pages/Portal.jsx'), 'PortalProfile');
@@ -97,6 +111,7 @@ const AdminTeams = lazyNamed(() => import('./pages/Admin.jsx'), 'AdminTeams');
 const AdminAnnouncements = lazyNamed(() => import('./pages/Admin.jsx'), 'AdminAnnouncements');
 const AdminAttendance = lazyNamed(() => import('./pages/Admin.jsx'), 'AdminAttendance');
 const AdminAudit = lazyNamed(() => import('./pages/Admin.jsx'), 'AdminAudit');
+const AdminNotifications = lazyNamed(() => import('./pages/Admin.jsx'), 'AdminNotifications');
 const AdminCheckin = lazyNamed(() => import('./pages/Admin.jsx'), 'AdminCheckin');
 const AdminDbPlayground = lazyNamed(() => import('./pages/Admin.jsx'), 'AdminDbPlayground');
 const AdminPayments = lazyNamed(() => import('./pages/Admin.jsx'), 'AdminPayments');
@@ -113,6 +128,7 @@ const AdminRegistrationSettings = lazyNamed(
   'AdminRegistrationSettings',
 );
 const AdminIdCardStudio = lazyWithRetry(() => import('./pages/AdminIdCardStudio.jsx'));
+const AdminInstructions = lazyWithRetry(() => import('./pages/AdminInstructions.jsx'));
 const Login = lazyWithRetry(() => import('./pages/Login.jsx'));
 
 const PUBLIC_NAV = [
@@ -126,8 +142,8 @@ const PUBLIC_NAV = [
   ['Meet the Team', '/team'],
 ];
 
-const LOGO = `${import.meta.env.BASE_URL}images/Parallax Brochure Design Assets/Parallax Design Utilities/logos/logo.webp`;
-const ISTE = `${import.meta.env.BASE_URL}images/Parallax Brochure Design Assets/Parallax Design Utilities/logos/Iste_logo.png`;
+const LOGO = `${import.meta.env.BASE_URL}images/brand/logo.webp`;
+const ISTE = `${import.meta.env.BASE_URL}images/brand/iste-logo.png`;
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -256,9 +272,12 @@ function GoogleCallback() {
 }
 
 export default function App() {
-  const { user, isStaff, loading: authLoading } = useAuth();
+  const { user, isStaff, loading: authLoading, logout } = useAuth();
   const site = useSite();
+  const content = useContent();
   const [menu, setMenu] = useState(false);
+  const [account, setAccount] = useState(false);
+  const accountRef = useRef(null);
   const [scrolled, setScrolled] = useState(false);
   const navSentinelRef = useRef(null);
   const location = useLocation();
@@ -274,7 +293,31 @@ export default function App() {
 
   useEffect(() => {
     setMenu(false);
+    setAccount(false);
   }, [location.pathname]);
+
+  // The account menu closes on outside press and on Escape, like any popover.
+  useEffect(() => {
+    if (!account) return undefined;
+    const onDown = (event) => {
+      if (!accountRef.current?.contains(event.target)) setAccount(false);
+    };
+    const onKey = (event) => {
+      if (event.key === 'Escape') setAccount(false);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [account]);
+
+  // Apply the configured theme (preset + token overrides) to the document.
+  // Static config, so this runs once on mount.
+  useLayoutEffect(() => {
+    applyTheme(content.theme);
+  }, [content.theme]);
 
   // The site scrolls through Lenis, so a sentinel (not window.scrollY) tells
   // us when the page has moved past the top 40px.
@@ -303,7 +346,28 @@ export default function App() {
   }, [menu]);
 
   const chromeHidden = location.pathname.startsWith('/manage');
+  // Inside the participant portal the top bar carries the portal modules, so
+  // mobile users switch sections without hunting through the public menu.
+  const isPortal = location.pathname.startsWith('/portal');
   const isLoginRoute = location.pathname === '/login';
+
+  const handleSignOut = async () => {
+    setMenu(false);
+    setAccount(false);
+    await logout();
+    navigate('/');
+  };
+
+  // Same glyph/portrait the portal sidebar shows, so the chip is recognisably
+  // "you" in both places.
+  const [portalAvatar] = usePortalAvatar(user?.id, isStaff ? 'root' : 'parallax');
+  const accountButtonRef = useRef(null);
+  const accountPanelRef = useRef(null);
+
+  const closeAccount = (returnFocus = false) => {
+    setAccount(false);
+    if (returnFocus) accountButtonRef.current?.focus();
+  };
   const [booted, setBooted] = useState(() => {
     try {
       return Boolean(sessionStorage.getItem('px_booted'));
@@ -409,7 +473,9 @@ export default function App() {
         Skip to content
       </a>
       {!chromeHidden ? (
-        <header className={`nav${scrolled ? ' is-scrolled' : ''}`}>
+        <header
+          className={`nav${scrolled ? ' is-scrolled' : ''}${isPortal ? ' is-portal' : ''}`}
+        >
           <Link
             to="/"
             className="nav-logo"
@@ -418,18 +484,22 @@ export default function App() {
             <img src={LOGO} alt={site.edition?.name || 'Parallax 2027'} />
           </Link>
 
-          <nav className="nav-bar" aria-label="Main navigation">
+          <nav
+            className="nav-bar"
+            aria-label={isPortal ? 'Portal navigation' : 'Main navigation'}
+          >
             <span className="nav-fill" aria-hidden="true" />
             <span className="nav-wing is-left" aria-hidden="true" />
             <span className="nav-wing is-right" aria-hidden="true" />
             <ul className="nav-links">
-              {PUBLIC_NAV.map(([label, to]) => {
-                const isActive = location.pathname === to || location.pathname.startsWith(`${to}/`);
+              {(isPortal ? PORTAL_NAV : PUBLIC_NAV).map(([label, to, , short]) => {
+                const isActive =
+                  location.pathname === to || location.pathname.startsWith(`${to}/`);
                 return (
                   <li key={to}>
                     <Link to={to} aria-current={isActive ? 'page' : undefined}>
                       {to === '/pass' ? <span className="nav-tag">One pass</span> : null}
-                      <span>{label}</span>
+                      <span>{isPortal ? short || label : label}</span>
                     </Link>
                   </li>
                 );
@@ -439,16 +509,132 @@ export default function App() {
           </nav>
 
           {!isLoginRoute ? (
-            <Link
-              className="nav-cta nav-cta-signin"
-              to={user ? (isStaff ? '/manage' : '/portal/registration') : '/login'}
-              onPointerEnter={() => mascotSay("Oh, I won't be there… go ahead!")}
-            >
-              <LogIn size={16} strokeWidth={1.8} aria-hidden="true" />
-              <span>
-                {authLoading ? 'Portal' : user ? (isStaff ? 'Console' : 'My portal') : 'Sign in'}
-              </span>
-            </Link>
+            isPortal ? (
+              <div className="nav-account" ref={accountRef}>
+                <button
+                  ref={accountButtonRef}
+                  type="button"
+                  className="nav-avatar"
+                  aria-haspopup="menu"
+                  aria-expanded={account}
+                  aria-label={`Account menu for ${user?.fullName || 'your account'}`}
+                  onClick={(event) => {
+                    const next = !account;
+                    setAccount(next);
+                    // Keyboard open moves focus into the panel; a pointer open
+                    // leaves it on the avatar, where the user's finger is.
+                    if (next && event.detail === 0) {
+                      requestAnimationFrame(() =>
+                        accountPanelRef.current?.querySelector('[role="menuitem"]')?.focus(),
+                      );
+                    }
+                  }}
+                >
+                  <img
+                    className={`nav-avatar-img${portalAvatar.kind === 'portrait' ? ' is-portrait' : ''}`}
+                    src={portalAvatar.src}
+                    alt=""
+                  />
+                </button>
+
+                {account ? (
+                  <div
+                    className="nav-account-panel"
+                    role="menu"
+                    aria-label="Account"
+                    ref={accountPanelRef}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        event.stopPropagation();
+                        closeAccount(true);
+                        return;
+                      }
+                      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+                      event.preventDefault();
+                      const items = [
+                        ...accountPanelRef.current.querySelectorAll('[role="menuitem"]'),
+                      ];
+                      if (!items.length) return;
+                      const at = items.indexOf(document.activeElement);
+                      const delta = event.key === 'ArrowDown' ? 1 : -1;
+                      const next = items[(at + delta + items.length) % items.length];
+                      next?.focus();
+                    }}
+                  >
+                    <div className="nav-account-identity">
+                      <span className={`nav-account-photo${portalAvatar.kind === 'portrait' ? ' is-portrait' : ''}`}>
+                        <img src={portalAvatar.src} alt="" />
+                      </span>
+                      <span className="nav-account-facts">
+                        <b>{user?.fullName || 'Attendee'}</b>
+                        <span>{user?.email}</span>
+                        <i className="nav-account-role">
+                          {isStaff ? 'Staff access' : 'Participant'}
+                        </i>
+                      </span>
+                    </div>
+
+                    <div className="nav-account-list">
+                      <Link
+                        role="menuitem"
+                        className="nav-account-item"
+                        to="/portal/profile"
+                        onClick={() => closeAccount()}
+                      >
+                        <UserRound size={16} strokeWidth={1.8} aria-hidden="true" />
+                        <span>Profile &amp; settings</span>
+                        <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
+                      </Link>
+                      <Link
+                        role="menuitem"
+                        className="nav-account-item"
+                        to="/portal/registration"
+                        onClick={() => closeAccount()}
+                      >
+                        <Ticket size={16} strokeWidth={1.8} aria-hidden="true" />
+                        <span>My pass &amp; ticket</span>
+                        <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
+                      </Link>
+                      {isStaff ? (
+                        <Link
+                          role="menuitem"
+                          className="nav-account-item"
+                          to="/manage"
+                          onClick={() => closeAccount()}
+                        >
+                          <LayoutDashboard size={16} strokeWidth={1.8} aria-hidden="true" />
+                          <span>Staff console</span>
+                          <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
+                        </Link>
+                      ) : null}
+                    </div>
+
+                    <div className="nav-account-foot">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="nav-account-item is-danger"
+                        onClick={handleSignOut}
+                      >
+                        <LogOut size={16} strokeWidth={1.8} aria-hidden="true" />
+                        <span>Sign out</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <Link
+                className="nav-cta nav-cta-signin"
+                to={user ? (isStaff ? '/manage' : '/portal/registration') : '/login'}
+                onPointerEnter={() => mascotSay("Oh, I won't be there… go ahead!")}
+              >
+                <LogIn size={16} strokeWidth={1.8} aria-hidden="true" />
+                <span>
+                  {authLoading ? 'Portal' : user ? (isStaff ? 'Console' : 'My portal') : 'Sign in'}
+                </span>
+              </Link>
+            )
           ) : null}
 
           <Link
@@ -469,6 +655,7 @@ export default function App() {
           >
             {menu ? <X size={20} strokeWidth={1.7} /> : <Menu size={20} strokeWidth={1.7} />}
           </button>
+
         </header>
       ) : null}
 
@@ -497,7 +684,8 @@ export default function App() {
           <nav aria-label="Mobile navigation">
             <ul className="nav-overlay-links">
               {PUBLIC_NAV.map(([label, to]) => {
-                const isActive = location.pathname === to || location.pathname.startsWith(`${to}/`);
+                const isActive =
+                  location.pathname === to || location.pathname.startsWith(`${to}/`);
                 return (
                   <li key={to}>
                     <Link
@@ -580,6 +768,7 @@ export default function App() {
                 }
               >
                 <Route index element={<AdminOverview />} />
+                <Route path="instructions" element={<AdminInstructions />} />
                 <Route path="events" element={<AdminEvents />} />
                 <Route path="registrations" element={<AdminRegistrations />} />
                 <Route path="teams" element={<AdminTeams />} />
@@ -593,6 +782,7 @@ export default function App() {
                 <Route path="payments" element={<AdminPayments />} />
                 <Route path="announcements" element={<AdminAnnouncements />} />
                 <Route path="audit" element={<AdminAudit />} />
+                <Route path="notifications" element={<AdminNotifications />} />
                 <Route path="database" element={<AdminDbPlayground />} />
                 <Route path="db-playground" element={<AdminDbPlayground />} />
                 <Route path="settings" element={<AdminSettings />} />

@@ -273,7 +273,8 @@ summary:focus-visible {
   gap: 8px;
   font: 500 11.5px/1.4 var(--sans);
   letter-spacing: 0.02em;
-  color: var(--cyan);
+  /* One accent only: eyebrows are ink, gold is reserved for actions. */
+  color: rgba(244, 244, 245, 0.6);
   text-transform: none;
 }
 

@@ -391,7 +391,12 @@ async def test_scenario_1c_reject_gateway_failure_retry_no_double_refund(
     # A further refund attempt is refused - nothing left to return.
     extra = await client.post(
         f"/api/v1/editions/{ctx.edition_id}/admin/registration/{reg_id}/refund",
-        json={"action": "initiate", "amountPaise": 100},
+        json={
+            "action": "initiate",
+            "amountPaise": 100,
+            "reasonCode": "customer_request",
+            "note": "nothing left",
+        },
     )
     assert extra.status_code == 409, extra.text
 

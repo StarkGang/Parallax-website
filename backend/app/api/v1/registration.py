@@ -49,7 +49,7 @@ async def get_registration(
 ) -> dict:
     await _edition(db, edition_id)
     await service.lazy_enforce_for_read(db, edition_id=edition_id)
-    config = await service.public_config(db, edition_id)
+    config = await service.public_config(db, edition_id, exclude_user_id=ctx.user.id)
     policy_obj = None
     try:
         policy_obj = await edition_service.current_policy(db, edition_id)

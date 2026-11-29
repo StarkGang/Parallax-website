@@ -9,7 +9,6 @@ dist/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-ss/
 
 # Python & virtual environments
 .venv/
@@ -33,7 +32,6 @@ eggs/
 lib64/
 parts/
 sdist/
-var/
 */var/
 *.egg-info/
 .installed.cfg
@@ -56,7 +54,6 @@ htmlcov/
 *.sqlite
 *.sqlite3
 backend/var/
-var/
 
 # Environment configurations & secrets (CRITICAL)
 .env
@@ -100,40 +97,13 @@ $RECYCLE.BIN/
 
 # Deployment & cloud provider caches
 .vercel/
-.vercel
 .turbo/
 .output/
 
-# Temporary / Scratch scripts
+# Temporary / scratch
 tmp/
 *.tmp
-.claude/skills/
-/.claude
-/.claude/skills
-/.agents
-
-# ID Card Preview scratch files & test images
-id-card-preview.html
-*/id-card-preview.html
-scripts/id-card-preview.html
-idcard-*.png
-qr-brand-*.png
-ui-gallery-*.png
-render.html
-/shots
-
-
-# Local audit notes (read-only reviews, not shipped)
-/docs/audits/
-AUDIT*.md
-frontend/public/x.html
-audit/
-DONE.md
-SMARTAUDIT.MD
-
-# Local change logs
-CHANGE2.md
-deadcode/
 ss/
-reference/
-purger/
+
+# Local tooling, agent config, audits & scratch (not shipped)
+.local/

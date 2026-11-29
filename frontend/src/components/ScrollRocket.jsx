@@ -236,7 +236,7 @@ export default function ScrollRocket({ containerSelector = 'body' }) {
         </g>
       </svg>
 
-      {/* Compact Northflank-style live flight telemetry */}
+      {/* Compact isometric-style live flight telemetry */}
       <div className="px-scroll-rocket__hud">
         <span className="px-scroll-rocket__dot" />
         <span>ALT</span>

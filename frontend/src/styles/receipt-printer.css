@@ -1,0 +1,1854 @@
+.rp-root {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  --rp-g1: #fcfcfc;
+  --rp-g8: #bbbbbb;
+  --rp-g10: #838383;
+  --rp-g11: #646464;
+  --rp-g12: #202020;
+  --rp-green: #30a46c;
+  --rp-radius: 1.5rem;
+  --rp-inset: 0.75rem;
+  --rp-inner-radius: calc(var(--rp-radius) - var(--rp-inset));
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 46rem;
+  margin: 0 auto;
+}
+
+/* ---- the machine ------------------------------------------------------- */
+.rp-machine {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--rp-g12);
+  border-radius: var(--rp-radius);
+  padding: var(--rp-inset) var(--rp-inset) 2rem;
+  background: #353533;
+  background: color-mix(in oklab, var(--rp-g11) 30%, var(--rp-g12));
+  box-shadow:
+    0 20px 36px -20px rgba(32, 32, 32, 0.55),
+    0 6px 14px -8px rgba(32, 32, 32, 0.24),
+    inset 0 1px 0 rgba(252, 252, 252, 0.14),
+    inset 0 -1px 0 rgba(32, 32, 32, 0.55);
+}
+
+.rp-machine::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background-image: url('/textures/plastic-noise.webp');
+  background-size: 180px 180px;
+  background-repeat: repeat;
+  mix-blend-mode: multiply;
+  opacity: 0.3;
+  pointer-events: none;
+}
+
+.rp-header {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  height: 2.75rem;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.rp-logo {
+  display: block;
+  width: 66px;
+  height: 20px;
+  margin: 4px 0 0 4px;
+  background: currentColor;
+  color: var(--rp-g10);
+  opacity: 0.7;
+  -webkit-mask-image: url('/images/parallax-vector.svg');
+  mask-image: url('/images/parallax-vector.svg');
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+
+/* tactile button, copied from the reference */
+.rp-print {
+  position: relative;
+  display: inline-grid;
+  width: max-content;
+  flex: none;
+  border: 0;
+  padding: 0 0 3px;
+  border-radius: 0.75rem;
+  background: transparent;
+  cursor: pointer;
+  user-select: none;
+  font: inherit;
+  line-height: 1;
+}
+
+.rp-print::before {
+  content: '';
+  position: absolute;
+  inset: 3px 0 0;
+  border-radius: 0.75rem;
+  background: #292926;
+  box-shadow: inset 0 -1px 0 #141412;
+}
+
+.rp-print-face {
+  position: relative;
+  display: flex;
+  height: 2rem;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  border-radius: 0.75rem;
+  background: #4a4a46;
+  box-shadow: inset 0 1px 0 #64645e;
+  color: #eeeeec;
+  font-size: 12px;
+  font-weight: 500;
+  transition: transform 0.15s cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rp-print:hover .rp-print-face {
+    transform: translateY(2px);
+  }
+}
+
+.rp-print:active .rp-print-face {
+  transform: translateY(3px);
+}
+
+.rp-print:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.rp-print:focus-visible {
+  outline: 2px solid #bbbbbb;
+  outline-offset: 2px;
+}
+
+/* ---- screen ------------------------------------------------------------ */
+.rp-screen {
+  position: relative;
+  z-index: 10;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid var(--rp-g12);
+  border-radius: var(--rp-inner-radius);
+  padding: 1.125rem;
+  background: var(--rp-g12);
+  color: var(--rp-g1);
+}
+
+.rp-screen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border-radius: inherit;
+  box-shadow: inset 0 0 24px 4px rgba(32, 32, 32, 0.52);
+  pointer-events: none;
+}
+
+.rp-screen-body {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.rp-screen-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.rp-screen-title-wrap {
+  min-width: 0;
+}
+
+.rp-screen-title {
+  margin: 0;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rp-screen-sub {
+  margin: 2px 0 0;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--rp-g8);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rp-screen-total {
+  flex: none;
+  text-align: right;
+}
+
+.rp-screen-total span {
+  display: block;
+  font-size: 13px;
+  color: var(--rp-g8);
+}
+
+.rp-screen-total b {
+  display: block;
+  margin-top: 3px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.rp-status {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.rp-status-icon {
+  position: relative;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  place-items: center;
+  color: var(--rp-g8);
+}
+
+.rp-status-icon.is-done {
+  color: var(--rp-green);
+}
+
+.rp-status-icon svg {
+  animation: rp-spin 1.1s linear infinite;
+}
+
+.rp-status-icon.is-done svg {
+  animation: none;
+}
+
+@keyframes rp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.rp-status-text {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--rp-g8);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- slot -------------------------------------------------------------- */
+.rp-slot {
+  position: absolute;
+  left: 1.5rem;
+  right: 1.5rem;
+  bottom: var(--rp-inset);
+  z-index: 40;
+  height: 0.5rem;
+  border: 1px solid var(--rp-g12);
+  border-radius: 0.25rem;
+  background: var(--rp-g12);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.55);
+}
+
+/* ---- paper feed -------------------------------------------------------- */
+.rp-output {
+  position: relative;
+  z-index: 50;
+  box-sizing: border-box;
+  margin-top: -1rem;
+  width: calc(80% + 3rem);
+  max-width: 100%;
+  height: 32rem;
+  overflow: hidden;
+  padding: 0 1.5rem;
+}
+
+.rp-output.is-complete {
+  height: auto;
+}
+
+.rp-output-blur {
+  position: absolute;
+  left: 1.5rem;
+  right: 1.5rem;
+  top: -4px;
+  z-index: 20;
+  height: 0.5rem;
+  background: rgba(32, 32, 32, 0.75);
+  filter: blur(6px);
+  pointer-events: none;
+}
+
+.rp-feed {
+  position: relative;
+  isolation: isolate;
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.rp-feed::before {
+  content: '';
+  position: absolute;
+  inset: 0.75rem 0.75rem 1rem;
+  z-index: 0;
+  border-radius: 2px;
+  box-shadow: 0 8px 24px rgba(32, 32, 32, 0.24);
+  pointer-events: none;
+}
+
+.rp-feed::after {
+  content: '';
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: 0;
+  z-index: 0;
+  height: 0.75rem;
+  transform: translateY(6px);
+  border-radius: 9999px;
+  background: rgba(32, 32, 32, 0.1);
+  filter: blur(16px);
+  pointer-events: none;
+}
+
+/* hidden above the slot before the first print */
+.rp-feed.is-processing {
+  opacity: 0;
+  transform: translateY(calc(-100% + 2px));
+}
+
+/* the stepped feed from the reference: 20 stops over 1.75s */
+.rp-feed.is-printing.is-stepped {
+  animation: rp-feed-stepped 1.75s linear both;
+}
+
+.rp-feed.is-printing.is-smooth {
+  animation: rp-feed-smooth 1.75s cubic-bezier(0.77, 0, 0.175, 1) both;
+}
+
+@keyframes rp-feed-stepped {
+  0% { transform: translateY(calc(-100% + 2px)); }
+  7.5% { transform: translateY(-91%); }
+  10.5% { transform: translateY(-91%); }
+  18% { transform: translateY(-81%); }
+  21% { transform: translateY(-81%); }
+  28.5% { transform: translateY(-70%); }
+  31.5% { transform: translateY(-70%); }
+  39% { transform: translateY(-58%); }
+  42% { transform: translateY(-58%); }
+  49.5% { transform: translateY(-45%); }
+  52.5% { transform: translateY(-45%); }
+  60% { transform: translateY(-32%); }
+  63% { transform: translateY(-32%); }
+  70.5% { transform: translateY(-20%); }
+  73.5% { transform: translateY(-20%); }
+  81% { transform: translateY(-10%); }
+  84% { transform: translateY(-10%); }
+  91.5% { transform: translateY(-3%); }
+  94.5% { transform: translateY(-3%); }
+  100% { transform: translateY(0); }
+}
+
+@keyframes rp-feed-smooth {
+  from { transform: translateY(calc(-100% + 2px)); }
+  to { transform: translateY(0); }
+}
+
+/* ---- paper ------------------------------------------------------------- */
+.rp-paper {
+  position: relative;
+  z-index: 10;
+  min-height: 20rem;
+  padding: 34px 32px 38px;
+  background-color: var(--rp-g1);
+  background-image: url('/textures/receipt-paper.webp');
+  background-size: cover;
+  background-blend-mode: soft-light;
+  color: var(--rp-g12);
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- the printed bill (full-width invoice) ----------------------------- */
+.bill {
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.bill .is-missing {
+  font-style: italic;
+  opacity: 0.5;
+}
+
+/* header: brand + status stamp */
+.bill-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  padding-bottom: 20px;
+  border-bottom: 2px solid rgba(32, 32, 32, 0.78);
+}
+
+.bill-brand {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-width: 0;
+}
+
+.bill-logo {
+  display: block;
+  width: 210px;
+  height: 62px;
+  flex: none;
+  object-fit: contain;
+  filter: brightness(0);
+  opacity: 0.9;
+}
+
+.bill-brand-text {
+  min-width: 0;
+}
+
+.bill-edition {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.bill-edition-sub {
+  margin: 5px 0 0;
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  line-height: 1.5;
+  opacity: 0.6;
+}
+
+.bill-stamp {
+  display: grid;
+  flex: none;
+  gap: 3px;
+  padding: 10px 16px;
+  border: 1.5px solid;
+  border-radius: 4px;
+  text-align: right;
+}
+
+.bill-stamp span {
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
+.bill-stamp b {
+  font-size: 13px;
+  letter-spacing: 0.1em;
+}
+
+.bill-stamp.is-paid {
+  border-color: rgba(21, 128, 61, 0.55);
+  background: rgba(22, 163, 74, 0.08);
+  color: #15803d;
+}
+
+.bill-stamp.is-pending {
+  border-color: rgba(180, 83, 9, 0.55);
+  background: rgba(217, 119, 6, 0.08);
+  color: #b45309;
+}
+
+.bill-stamp.is-refunded {
+  border-color: rgba(29, 78, 216, 0.5);
+  background: rgba(37, 99, 235, 0.07);
+  color: #1d4ed8;
+}
+
+/* identity strip across the top */
+.bill-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-bottom: 1px dashed rgba(32, 32, 32, 0.3);
+}
+
+.bill-strip-cell {
+  padding: 14px 18px;
+  border-left: 1px dashed rgba(32, 32, 32, 0.2);
+}
+
+.bill-strip-cell:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.bill-strip-cell span {
+  display: block;
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.5;
+}
+
+.bill-strip-cell b {
+  display: block;
+  margin-top: 5px;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+}
+
+/* two-column body */
+.bill-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 26px 34px;
+  padding: 24px 0 22px;
+}
+
+.bill-block {
+  min-width: 0;
+}
+
+.bill-block-items {
+  grid-column: 1 / -1;
+}
+
+/* each block is titled and ruled, so sections read separately */
+.bill-label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.bill-label i {
+  flex: 1;
+  height: 1px;
+  background: rgba(32, 32, 32, 0.24);
+}
+
+/* billed to */
+.bill-party-name {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.bill-party-college {
+  margin: 4px 0 0;
+  font-size: 13px;
+  opacity: 0.7;
+}
+
+.bill-party-rows {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 0;
+}
+
+.bill-party-rows > div {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(32, 32, 32, 0.16);
+}
+
+.bill-party-rows dt {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.5;
+}
+
+.bill-party-rows dd {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* payment summary */
+.bill-sums {
+  display: grid;
+  gap: 10px;
+}
+
+.bill-sum {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 13.5px;
+}
+
+.bill-sum > span {
+  opacity: 0.65;
+}
+
+.bill-sum b {
+  font-weight: 600;
+}
+
+.bill-sum.is-warn b {
+  color: #b45309;
+}
+
+.bill-sums-total {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1.5px solid rgba(32, 32, 32, 0.62);
+}
+
+.bill-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.bill-total > span {
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.bill-total > b {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.bill-total.is-net > span {
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.bill-total.is-net > b {
+  font-size: 17px;
+}
+
+.bill-fine {
+  margin: 12px 0 0;
+  font-size: 10.5px;
+  line-height: 1.6;
+  opacity: 0.55;
+}
+
+/* items table */
+.bill-table {
+  border-top: 1.5px solid rgba(32, 32, 32, 0.62);
+}
+
+.bill-table-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px 170px;
+  gap: 18px;
+  padding: 10px 0 9px;
+  border-bottom: 1px dashed rgba(32, 32, 32, 0.28);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.5;
+}
+
+.bill-table-head > span:last-child {
+  text-align: right;
+}
+
+.bill-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px 170px;
+  gap: 18px;
+  align-items: start;
+  padding: 14px 0;
+  border-bottom: 1px dashed rgba(32, 32, 32, 0.2);
+}
+
+.bill-row-main b {
+  display: block;
+  font-size: 14.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.bill-row-main span {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: 0.55;
+}
+
+.bill-row-qty {
+  font-size: 13px;
+  opacity: 0.6;
+}
+
+.bill-row-amount {
+  text-align: right;
+}
+
+.bill-row-amount b {
+  font-size: 14.5px;
+}
+
+.bill-row-note {
+  display: block;
+  margin-top: 4px;
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  opacity: 0.55;
+}
+
+.bill-empty {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  opacity: 0.55;
+}
+
+/* references */
+.bill-refs {
+  display: grid;
+  gap: 12px;
+}
+
+.bill-ref {
+  padding-top: 10px;
+  border-top: 1px dashed rgba(32, 32, 32, 0.2);
+}
+
+.bill-ref:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.bill-ref-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.bill-ref-head b {
+  font-size: 12.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.bill-ref-head span {
+  flex: none;
+  font-size: 11px;
+  opacity: 0.55;
+}
+
+.bill-ref-ids {
+  display: grid;
+  gap: 4px;
+  margin-top: 7px;
+  font-size: 11.5px;
+}
+
+.bill-ref-ids > span {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+.bill-ref-ids i {
+  font-style: normal;
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  opacity: 0.5;
+}
+
+/* issuer */
+.bill-foot {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  opacity: 0.78;
+}
+
+.bill-foot.is-note {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(32, 32, 32, 0.2);
+  font-size: 11px;
+  opacity: 0.55;
+}
+
+/* tail: barcode + closing note */
+.bill-tail {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding-top: 20px;
+  border-top: 1.5px solid rgba(32, 32, 32, 0.62);
+}
+
+.bill-barcode {
+  text-align: left;
+}
+
+.bill-barcode-bars {
+  width: 264px;
+  height: 44px;
+  background-image: repeating-linear-gradient(
+    90deg,
+    currentColor 0 1px,
+    transparent 1px 3px,
+    currentColor 3px 5px,
+    transparent 5px 7px,
+    currentColor 7px 8px,
+    transparent 8px 11px
+  );
+}
+
+.bill-barcode span {
+  display: block;
+  margin-top: 6px;
+  font-size: 10px;
+  letter-spacing: 0.22em;
+  opacity: 0.55;
+}
+
+.bill-tail-note {
+  text-align: right;
+}
+
+.bill-thanks {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.bill-thanks.is-sub {
+  margin-top: 4px;
+  font-size: 10px;
+  opacity: 0.5;
+}
+
+/* ---- the receipt sheet runs wide --------------------------------------- */
+.px-receipt-stage {
+  width: 100%;
+}
+
+.px-receipt-stage .rp-root {
+  max-width: 66rem;
+}
+
+.px-receipt-stage .rp-output {
+  width: calc(88% + 3rem);
+}
+
+.px-receipt-stage .rp-paper {
+  padding: 46px 52px 48px;
+  font-size: 13px;
+}
+
+@media (max-width: 900px) {
+  .px-receipt-stage .rp-output {
+    width: calc(92% + 2rem);
+    padding: 0 1rem;
+  }
+
+  .px-receipt-stage .rp-paper {
+    padding: 32px 26px 34px;
+  }
+}
+
+@media (max-width: 860px) {
+  .bill-head {
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .bill-logo {
+    width: 168px;
+    height: 50px;
+  }
+
+  .bill-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 22px;
+    padding: 20px 0 18px;
+  }
+
+  .bill-block-items {
+    grid-column: auto;
+  }
+
+  .bill-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bill-strip-cell {
+    padding: 12px 14px;
+  }
+
+  .bill-strip-cell:nth-child(3) {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .bill-table-head,
+  .bill-row {
+    grid-template-columns: minmax(0, 1fr) 44px 110px;
+    gap: 12px;
+  }
+
+  .bill-total > b {
+    font-size: 22px;
+  }
+
+  .bill-tail {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+  }
+
+  .bill-tail-note {
+    text-align: left;
+  }
+}
+
+@media (max-width: 520px) {
+  .bill-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bill-strip-cell {
+    padding: 10px 0;
+    border-left: 0;
+  }
+
+  .bill-table-head,
+  .bill-row {
+    grid-template-columns: minmax(0, 1fr) 92px;
+  }
+
+  .bill-table-head > span:nth-child(2),
+  .bill-row-qty {
+    display: none;
+  }
+
+  .bill-barcode-bars {
+    width: 100%;
+    max-width: 240px;
+  }
+}
+
+
+/* ---- phone: the receipt becomes one column of paper --------------------- */
+@media (max-width: 520px) {
+  .sheet-head {
+    padding: 16px 16px 12px;
+  }
+
+  .sheet-head h2 {
+    font-size: 19px;
+    line-height: 1.25;
+  }
+
+  .sheet-body {
+    padding: 14px 12px 22px;
+  }
+
+  .rp-machine {
+    padding: 10px 10px 22px;
+    border-radius: 16px;
+  }
+
+  .rp-output {
+    width: 100%;
+    padding: 0;
+  }
+
+  .px-receipt-stage .rp-output {
+    width: 100%;
+    padding: 0;
+  }
+
+  .rp-screen {
+    padding: 12px;
+  }
+
+  .rp-screen-title {
+    font-size: 14px;
+  }
+
+  .rp-screen-sub {
+    font-size: 11.5px;
+  }
+
+  .rp-screen-total b {
+    font-size: 18px;
+  }
+
+  .px-receipt-stage .rp-paper,
+  .rp-paper {
+    padding: 20px 14px 24px;
+    font-size: 12px;
+    min-height: 0;
+  }
+
+  .bill {
+    font-size: 12px;
+  }
+
+  .bill-head {
+    gap: 12px;
+    padding-bottom: 14px;
+  }
+
+  .bill-logo {
+    width: 138px;
+    height: 42px;
+  }
+
+  .bill-brand {
+    gap: 12px;
+  }
+
+  .bill-edition {
+    font-size: 13.5px;
+    letter-spacing: 0.07em;
+  }
+
+  .bill-edition-sub {
+    font-size: 10px;
+  }
+
+  .bill-stamp {
+    padding: 7px 10px;
+  }
+
+  .bill-stamp b {
+    font-size: 11px;
+  }
+
+  .bill-grid {
+    gap: 16px;
+    padding: 16px 0 14px;
+  }
+
+  .bill-row-main b,
+  .bill-block h4,
+  .bill-row-main span {
+    overflow-wrap: anywhere;
+  }
+
+  .bill-row {
+    padding: 11px 0;
+  }
+
+  .bill-total > b {
+    font-size: 20px;
+  }
+
+  .bill-tail {
+    padding-top: 14px;
+  }
+}
+
+
+/* ---- phone: the paper is the page, not a strip inside a machine --------- */
+@media (max-width: 600px) {
+  /* Flatten the printer chrome: the screen, slot and feed blur cost height
+     and clip a receipt taller than their fixed window. */
+  .rp-machine {
+    padding: 10px 10px 12px;
+    border-radius: 16px;
+  }
+
+  .rp-header {
+    height: auto;
+    align-items: center;
+    margin-bottom: 8px;
+  }
+
+  .rp-screen,
+  .rp-slot,
+  .rp-output-blur {
+    display: none;
+  }
+
+  .rp-output,
+  .rp-output.is-complete {
+    margin-top: 0;
+    width: 100%;
+    max-width: 100%;
+    height: auto !important;
+    overflow: visible;
+    padding: 0;
+  }
+
+  /* The stage still gates the Print button, but the paper never animates
+     through a fixed-height window on a phone. */
+  .rp-feed,
+  .rp-feed.is-processing,
+  .rp-feed.is-printing,
+  .rp-feed.is-printing.is-stepped,
+  .rp-feed.is-printing.is-smooth {
+    opacity: 1;
+    transform: none;
+    animation: none;
+  }
+
+  .px-receipt-stage .rp-paper,
+  .rp-paper {
+    min-height: 0;
+    padding: 18px 14px 22px;
+    font-size: 12px;
+  }
+
+  .bill {
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  /* Two identity cells still fit at this width; four crushed columns did not. */
+  .bill-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bill-strip-cell {
+    padding: 9px 10px;
+    border-left: 1px dashed rgba(32, 32, 32, 0.2);
+  }
+
+  .bill-strip-cell:nth-child(odd) {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .bill-strip-cell:nth-child(n + 3) {
+    border-top: 1px dashed rgba(32, 32, 32, 0.2);
+  }
+
+  .bill-strip-cell:nth-child(3) {
+    padding-left: 0;
+  }
+
+  .bill-block-party,
+  .bill-block-payment,
+  .bill-block-items,
+  .bill-block-refs {
+    min-width: 0;
+  }
+
+  .bill-party-rows dd,
+  .bill-party-name,
+  .bill-party-college,
+  .bill-row-main b,
+  .bill-row-main span,
+  .bill-block h3,
+  .bill-block h4 {
+    overflow-wrap: anywhere;
+  }
+
+  .bill-table-head,
+  .bill-row {
+    grid-template-columns: minmax(0, 1fr) 84px;
+    gap: 10px;
+  }
+
+  .bill-barcode-bars {
+    width: 100%;
+    max-width: none;
+  }
+}
+
+
+/* ---- phone bill: its own document, not a squeezed desktop invoice ------ */
+.bill-mobile {
+  display: none;
+  color: #202020;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 600px) {
+  .bill-desktop { display: none !important; }
+  .bill-mobile { display: block; }
+}
+
+.bm-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1.5px solid rgba(32, 32, 32, 0.72);
+}
+
+.bm-logo {
+  display: block;
+  width: 118px;
+  height: 34px;
+  object-fit: contain;
+  filter: brightness(0);
+  opacity: 0.92;
+}
+
+.bm-status {
+  flex: none;
+  display: grid;
+  gap: 2px;
+  padding: 5px 7px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  text-align: right;
+}
+
+.bm-status span {
+  font-size: 7.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
+.bm-status b {
+  font-size: 9px;
+  letter-spacing: 0.06em;
+}
+
+.bm-status.is-paid { color: #15803d; }
+.bm-status.is-pending { color: #b45309; }
+.bm-status.is-refunded { color: #1d4ed8; }
+
+.bm-edition {
+  margin: 14px 0 2px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.bm-sub {
+  margin: 0;
+  font-size: 9px;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+  opacity: 0.55;
+}
+
+.bm-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 11px 0;
+  border-top: 1px dashed rgba(32, 32, 32, 0.25);
+  border-bottom: 1px dashed rgba(32, 32, 32, 0.25);
+}
+
+.bm-meta .is-wide { grid-column: 1 / -1; }
+
+.bm-meta span,
+.bm-rows span,
+.bm-ref-row span {
+  display: block;
+  font-size: 7.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.5;
+}
+
+.bm-meta b {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.bm-section {
+  padding: 12px 0;
+  border-bottom: 1px dashed rgba(32, 32, 32, 0.25);
+}
+
+.bm-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.55;
+}
+
+.bm-label::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(32, 32, 32, 0.16);
+}
+
+.bm-name {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.bm-college {
+  margin: 2px 0 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  opacity: 0.62;
+}
+
+.bm-rows {
+  display: grid;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.bm-rows b {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.bm-items { display: grid; gap: 0; }
+
+.bm-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 9px 0;
+  border-top: 1px dashed rgba(32, 32, 32, 0.18);
+}
+
+.bm-item:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+
+.bm-item-main { min-width: 0; }
+.bm-item-main b {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.bm-item-main span {
+  display: block;
+  margin-top: 2px;
+  font-size: 9px;
+  line-height: 1.45;
+  opacity: 0.55;
+}
+
+.bm-item-amount {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bm-sums { display: grid; gap: 6px; }
+
+.bm-sum {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 10.5px;
+}
+
+.bm-sum span { opacity: 0.6; }
+.bm-sum b { font-weight: 600; }
+.bm-sum.is-warn b { color: #b45309; }
+
+.bm-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1.5px solid rgba(32, 32, 32, 0.72);
+}
+
+.bm-total span {
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
+.bm-total b { font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
+
+.bm-sum.is-net { margin-top: 6px; font-size: 10px; }
+
+.bm-fine {
+  margin: 9px 0 0;
+  font-size: 8.5px;
+  line-height: 1.55;
+  opacity: 0.5;
+}
+
+.bm-refs { display: grid; gap: 10px; }
+
+.bm-ref {
+  padding-top: 8px;
+  border-top: 1px dashed rgba(32, 32, 32, 0.18);
+}
+
+.bm-ref:first-child { border-top: 0; padding-top: 0; }
+
+.bm-ref-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 5px;
+}
+
+.bm-ref-head b {
+  font-size: 10.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.bm-ref-head span {
+  flex: none;
+  font-size: 8.5px;
+  opacity: 0.5;
+}
+
+.bm-ref-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 0;
+}
+
+.bm-ref-row span { flex: none; }
+.bm-ref-row b {
+  min-width: 0;
+  font-size: 9.5px;
+  font-weight: 500;
+  text-align: right;
+  word-break: break-all;
+}
+
+.bm-issuer { border-bottom: 0; padding-bottom: 0; }
+
+.bm-foot {
+  margin: 0;
+  font-size: 9.5px;
+  line-height: 1.55;
+  opacity: 0.7;
+}
+
+.bm-foot.is-note {
+  margin-top: 5px;
+  font-size: 8.5px;
+  opacity: 0.5;
+}
+
+.bm-tail {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1.5px solid rgba(32, 32, 32, 0.72);
+  text-align: center;
+}
+
+.bm-barcode {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+
+.bm-barcode .bill-barcode-bars {
+  width: 100%;
+  max-width: 230px;
+  height: 34px;
+}
+
+.bm-barcode span {
+  font-size: 8px;
+  letter-spacing: 0.22em;
+  opacity: 0.6;
+}
+
+.bm-thanks { margin: 10px 0 0; font-size: 10.5px; font-weight: 600; }
+
+.bm-thanks.is-sub {
+  margin-top: 3px;
+  font-size: 8px;
+  font-weight: 400;
+  opacity: 0.5;
+}
+
+.bm-empty {
+  margin: 0;
+  font-size: 10px;
+  font-style: italic;
+  opacity: 0.55;
+}
+
+
+/* ---- print ------------------------------------------------------------- */
+@media print {
+  .rp-machine,
+  .rp-slot,
+  .rp-output-blur,
+  .no-print {
+    display: none !important;
+  }
+
+  /* The Material dialog is a fixed, scrolling shell. Left alone it confines a
+     receipt taller than one page to the first sheet — the tail (references,
+     issuer, barcode) never printed. Flatten it so the paper paginates. */
+  .MuiDialog-root,
+  .MuiDialog-container,
+  .MuiDialog-paper.sheet,
+  .sheet-body {
+    position: static !important;
+    inset: auto !important;
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    transform: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+  }
+
+  .MuiBackdrop-root,
+  .MuiDialogTitle-root {
+    display: none !important;
+  }
+
+  .rp-root,
+  .rp-output {
+    max-width: none;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    background: #fff;
+  }
+
+  .rp-feed {
+    transform: none !important;
+    animation: none !important;
+    opacity: 1 !important;
+  }
+
+  .rp-feed::before,
+  .rp-feed::after {
+    display: none;
+  }
+
+  .rp-paper {
+    min-height: 0;
+    padding: 0 !important;
+    box-shadow: none;
+    clip-path: none !important;
+    background: #fff;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .bill {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* A site-wide print rule hides header/footer/nav elements. The bill's own
+     header and tail are divs now, but keep the guard in case that changes. */
+  .bill-head {
+    display: flex !important;
+  }
+
+  .bill-tail {
+    display: flex !important;
+  }
+
+  .bill-logo {
+    display: block !important;
+    filter: brightness(0) !important;
+    opacity: 1;
+  }
+
+  /* Keep a section from being sliced across pages mid-row. */
+  .bill-block,
+  .bill-row,
+  .bill-ref {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
+/* The receipt and the ID card both print through .px-printable-target. The
+   site-wide print sheet hides everything else; make sure the receipt sheet is
+   never the thing that stays hidden, and paginate it as paper. */
+@media print {
+  .bill-mobile { display: none !important; }
+  .bill-desktop { display: block !important; }
+
+  .px-receipt-stage,
+  .px-receipt-stage * {
+    visibility: visible !important;
+  }
+
+  .px-receipt-stage {
+    position: absolute !important;
+    inset: auto !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+
+  .px-receipt-stage .rp-paper {
+    padding: 0 !important;
+    background: #fff !important;
+    background-image: none !important;
+  }
+
+  .px-receipt-stage .bill-head,
+  .px-receipt-stage .bill-tail {
+    display: flex !important;
+  }
+
+  .px-receipt-stage .bill-block,
+  .px-receipt-stage .bill-row,
+  .px-receipt-stage .bill-ref {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
+/* Print isolation: the portal can have the receipt sheet and the ID-card sheet
+   in the tree at once. Only the sheet the user actually opened should reach
+   paper, and the ID-card target must keep its own visibility even though the
+   site-wide print sheet hides everything outside .px-printable-target. */
+@media print {
+  body:has(.px-idcard-modal-content) .px-receipt-stage {
+    display: none !important;
+  }
+
+  .px-idcard-modal-content,
+  .px-idcard-modal-content * {
+    visibility: visible !important;
+  }
+
+  .px-idcard-modal-content {
+    position: absolute !important;
+    inset: auto !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+
+  .px-idcard-modal-content .no-print {
+    display: none !important;
+  }
+}
+
+/* Print uses the desktop invoice grid even though the page box is narrower
+   than the 860px breakpoint (A4 ~ 794 CSS px). Without this, the responsive
+   tablet rules stack every block and the bill spills onto a second page. */
+@media print {
+  .px-receipt-stage .bill-head {
+    flex-direction: row !important;
+    gap: 24px !important;
+  }
+
+  .px-receipt-stage .bill-logo {
+    width: 168px !important;
+    height: 50px !important;
+  }
+
+  .px-receipt-stage .bill-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+
+  .px-receipt-stage .bill-strip-cell {
+    padding: 12px 14px !important;
+    border-left: 1px dashed rgba(32, 32, 32, 0.2) !important;
+  }
+
+  .px-receipt-stage .bill-strip-cell:first-child {
+    padding-left: 0 !important;
+    border-left: 0 !important;
+  }
+
+  .px-receipt-stage .bill-strip-cell:nth-child(3) {
+    padding-left: 14px !important;
+    border-left: 1px dashed rgba(32, 32, 32, 0.2) !important;
+  }
+
+  .px-receipt-stage .bill-grid {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) !important;
+    gap: 20px 28px !important;
+    padding: 18px 0 16px !important;
+  }
+
+  .px-receipt-stage .bill-block-items {
+    grid-column: 1 / -1 !important;
+  }
+
+  .px-receipt-stage .bill-table-head,
+  .px-receipt-stage .bill-row {
+    grid-template-columns: minmax(0, 1fr) 44px 110px !important;
+    gap: 12px !important;
+  }
+
+  .px-receipt-stage .bill-row-qty {
+    display: block !important;
+  }
+
+  .px-receipt-stage .bill-tail {
+    flex-direction: row !important;
+    align-items: flex-end !important;
+    gap: 24px !important;
+  }
+
+  .px-receipt-stage .bill-tail-note {
+    text-align: right !important;
+  }
+
+  .px-receipt-stage .bill-total > b {
+    font-size: 22px !important;
+  }
+}
+
+/* The MUI portal is a sibling of #root. In print, take the portal out of the
+   portal page's 2085px-tall flow and give it the full page width; otherwise
+   every ancestor resolves to 0px and the invoice wraps one character per line
+   across five pages. Only hide #root while a dialog is actually mounted, so
+   the admin ID studio (which prints from inside #root) keeps working. */
+@media print {
+  body:has(.MuiDialog-root) #root {
+    display: none !important;
+  }
+
+  .MuiDialog-root {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    visibility: visible !important;
+  }
+
+  .MuiDialog-container {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+  }
+
+  .MuiDialog-paper.sheet {
+    display: block !important;
+    flex: none !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .sheet-body {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+
+  .px-receipt-stage {
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+  }
+
+  .px-receipt-stage .rp-output {
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  .px-receipt-stage .rp-paper {
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    padding: 0 !important;
+  }
+}

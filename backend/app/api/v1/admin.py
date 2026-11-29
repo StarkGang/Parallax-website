@@ -26,6 +26,7 @@ from app.models.commerce import (
     AttendanceRecord,
     AuditLog,
     ConventionPass,
+    EmailOutbox,
     IncludedEventSelection,
     PaymentOrder,
     PaymentTransaction,
@@ -1053,6 +1054,8 @@ async def process_pending_refund(
                 if gw_status == "processed":
                     rf.status = "processed"
                     rf.processed_at = datetime.now(UTC)
+                    if rf.reason_code == "amount_mismatch" and order.status == "created":
+                        order.status = "refunded"
                 elif gw_status == "failed":
                     rf.status = "failed"
             except Exception as exc:
@@ -1103,6 +1106,8 @@ async def process_pending_refund(
         reason_code=reason_code,
         reason_note=reason_note,
         requested_by_id=ctx.user.id,
+        original_amount_paise=original_amount,
+        item_id=rf.item_id,
     )
     if original_requested_by is not None:
         # Who asked for the money does not change because finance approved it:
@@ -1110,6 +1115,40 @@ async def process_pending_refund(
         # is the audit answer, and the approver is recorded separately.
         new_rf.requested_by = original_requested_by
         await db.flush()
+    if new_rf.reason_code != "amount_mismatch":
+        # Point the registration at the row that actually settled, with the
+        # state the money now implies. The queued row was deleted above, so a
+        # stale refund_id here would dangle.
+        from app.models.registration import CollegeRegistration
+        from app.services import college_registrations as registration_service
+
+        reg = (
+            await db.get(CollegeRegistration, order.linked_record_id)
+            if order.linked_record_id is not None
+            else None
+        )
+        if reg is None:
+            reg = (
+                await db.execute(
+                    select(CollegeRegistration).where(
+                        CollegeRegistration.order_id == order.id
+                    )
+                )
+            ).scalars().first()
+        if reg is not None:
+            if order.status == "refunded":
+                reg.refund_status = "completed"
+            else:
+                reg.refund_status = (
+                    "partially_refunded"
+                    if new_rf.status == "processed"
+                    else "processing"
+                )
+            reg.refund_id = new_rf.id
+            reg.refund_amount_paise = (
+                await registration_service._processed_refund_total_for(db, reg)
+            )
+            await db.flush()
     await record(
         db,
         request,
@@ -1150,6 +1189,7 @@ REFUND_REASON_LABELS = {
     "admin_event_refund": "Registration refund by admin",
     "admin_confirmed": "Confirmed by finance",
     "attendee_cancelled": "Cancelled by the attendee",
+    "user_cancellation": "Approved participant cancellation request",
     "pass_not_active": "Pass no longer active",
     "late_payment": "Late payment returned",
     "edition_cancelled": "Edition cancelled",
@@ -1629,6 +1669,13 @@ async def force_cancel_registration(
     reg.cancelled_at = datetime.now(UTC)
     reg.cancelled_by = "admin"
     reg.cancellation_reason = payload.reason or "Removed from event by administration"
+    # A pending participant request on this seat is now moot; close it so the
+    # queue does not keep offering a decision on an already-cancelled seat.
+    from app.services import cancellation_requests as cancellation_service
+
+    await cancellation_service.supersede_for_registration(
+        db, reg.id, reason="The desk cancelled this seat directly."
+    )
     await revoke_for_registration(db, reg.id)
     # Drop any attendance record so the cancelled attendee is removed from the
     # roster and day counters (a no-op when they never checked in).
@@ -1745,38 +1792,22 @@ async def force_cancel_registration(
             "status": rf.status,
         }
 
-    # Notify the participant about the admin cancellation and refund outcome.
-    from app.models.commerce import EmailOutbox
+    # Notify the participant through the shared notification path so the mail
+    # carries the real template, the event, the reason and the refund state
+    # instead of a hand-built payload the renderer has to guess at.
+    try:
+        from app.services import notifications as notification_service
 
-    target_user = await db.get(User, reg.user_id)
-    if target_user is not None and target_user.email:
-        if refund_data:
-            amt_inr = refund_data["amountPaise"] / 100
-            kind_label = (
-                "full"
-                if refund_data["amountPaise"] >= int(reg.fee_paise or 0)
-                else "partial"
-            )
-            refund_line = (
-                f"A {kind_label} refund of INR {amt_inr:.2f} has been requested to your "
-                "original payment method and is queued for finance approval."
-            )
-        else:
-            refund_line = "No refund was issued for this cancellation."
-        event_title = event.title if event else "your event"
-        db.add(
-            EmailOutbox(
-                recipient=target_user.email,
-                template="event_force_cancelled",
-                payload={
-                    "subject": f"Event registration cancelled: {event_title}",
-                    "eventTitle": event_title,
-                    "reason": reg.cancellation_reason,
-                    "refundSummary": refund_line,
-                },
-                status="pending",
-            )
+        await notification_service.seat_cancelled(
+            db,
+            reg,
+            cancelled_by="admin",
+            reason=reg.cancellation_reason,
+            refund_paise=int(refund_data["amountPaise"]) if refund_data else None,
+            refund_pending=bool(refund_data),
         )
+    except Exception as exc:  # noqa: BLE001 - mail must not fail the cancel
+        logger.warning("force_cancel_email_failed reg=%s error=%s", reg.id, str(exc)[:200])
 
     cache_delete_pattern("public:*")
     cache_delete_pattern("admin:dashboard:*")
@@ -2211,6 +2242,95 @@ async def audit(
             for r, actor_name in rows
         ]
     }
+
+
+@router.get("/notifications")
+async def notifications_outbox(
+    edition_id: uuid.UUID,
+    ctx: AuthContext = Depends(require_permission("audit.read")),
+    db: AsyncSession = Depends(get_db),
+    status: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(100, ge=1, le=200),
+) -> dict:
+    """Every transactional email the system has tried to send.
+
+    The desk needs this to answer "did they get it?". A row exists for every
+    notification the app owed, including ones written while no provider was
+    configured (status ``skipped``), so silence is never ambiguous.
+    """
+    stmt = select(EmailOutbox)
+    if status:
+        stmt = stmt.where(EmailOutbox.status == status)
+    if q:
+        needle = f"%{q.strip()}%"
+        stmt = stmt.where(EmailOutbox.recipient.ilike(needle))
+    rows = list(
+        (
+            await db.execute(
+                stmt.order_by(EmailOutbox.scheduled_at.desc())
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+        ).scalars()
+    )
+    return {
+        "data": [
+            {
+                "id": str(row.id),
+                "recipient": row.recipient,
+                "template": row.template,
+                "kind": (row.payload or {}).get("kind"),
+                "registration": (row.payload or {}).get("registration"),
+                "status": row.status,
+                "attempts": row.attempts,
+                "lastError": row.last_error,
+                "scheduledAt": edition_service.aware(row.scheduled_at).isoformat()
+                if row.scheduled_at
+                else None,
+                "sentAt": edition_service.aware(row.sent_at).isoformat() if row.sent_at else None,
+                "hasQr": bool((row.payload or {}).get("token")),
+            }
+            for row in rows
+        ],
+        "meta": {"page": page, "pageSize": page_size},
+    }
+
+
+@router.post("/notifications/{notification_id}/resend")
+async def resend_notification(
+    edition_id: uuid.UUID,
+    notification_id: uuid.UUID,
+    request: Request,
+    ctx: AuthContext = Depends(require_permission("registration.write")),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Requeue one email, resetting the attempt counter.
+
+    The dispatcher renders the body at send time, so a resend uses the current
+    template and a freshly generated QR — never a stale copy.
+    """
+    row = await db.get(EmailOutbox, notification_id)
+    if row is None:
+        raise NotFound("Notification not found.")
+    row.status = "queued"
+    row.attempts = 0
+    row.last_error = None
+    row.sent_at = None
+    row.scheduled_at = datetime.now(UTC)
+    await record(
+        db,
+        request,
+        actor_id=ctx.user.id,
+        actor_role=_role(ctx, edition_id),
+        action="notification.resent",
+        resource_type="email_outbox",
+        resource_id=str(row.id),
+        after={"recipient": row.recipient, "template": row.template},
+    )
+    await db.commit()
+    return {"data": {"id": str(row.id), "status": row.status}}
 
 
 @router.get("/attendance")

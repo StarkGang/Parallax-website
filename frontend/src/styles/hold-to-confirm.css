@@ -1,0 +1,207 @@
+/* Hold-to-confirm button — deliberate press for destructive actions.
+   Ported from the dqnamo lab pattern: the fill sweeps left→right under the
+   label while the button is held, and rolls back if the press is released. */
+
+.htc {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 168px;
+  min-height: 38px;
+  padding: 0 16px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  overflow: hidden;
+  transition:
+    transform 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    color 150ms cubic-bezier(0.23, 1, 0.32, 1);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.htc:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.htc:focus-visible {
+  outline: 2px solid rgba(244, 63, 94, 0.65);
+  outline-offset: 2px;
+}
+
+.htc:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* --- variants ------------------------------------------------------------ */
+
+.htc-danger {
+  background: rgba(244, 63, 94, 0.12);
+  border-color: rgba(244, 63, 94, 0.4);
+  color: #fda4af;
+}
+
+.htc-danger:hover:not(:disabled) {
+  background: rgba(244, 63, 94, 0.2);
+  border-color: rgba(244, 63, 94, 0.6);
+}
+
+.htc-danger .htc-fill {
+  background: #e11d48;
+  color: #fff;
+}
+
+.htc-danger.is-confirmed {
+  background: #e11d48;
+  border-color: #e11d48;
+  color: #fff;
+}
+
+.htc-neutral {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: var(--adm-fg, #e8e8e8);
+}
+
+.htc-neutral:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.htc-neutral .htc-fill {
+  background: #e5e7eb;
+  color: #0b0b0b;
+}
+
+.htc-neutral.is-confirmed {
+  background: #e5e7eb;
+  border-color: #e5e7eb;
+  color: #0b0b0b;
+}
+
+.htc-warn {
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.42);
+  color: #fcd34d;
+}
+
+.htc-warn .htc-fill {
+  background: #d97706;
+  color: #fff;
+}
+
+.htc-warn.is-confirmed {
+  background: #d97706;
+  border-color: #d97706;
+  color: #fff;
+}
+
+/* --- sizes --------------------------------------------------------------- */
+
+.htc-sm {
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  border-radius: 7px;
+  gap: 4px;
+}
+
+/* --- layers -------------------------------------------------------------- */
+
+.htc-content {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.htc-fill {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  clip-path: inset(0 100% 0 0);
+  transition-property: clip-path;
+  will-change: clip-path;
+  pointer-events: none;
+}
+
+.htc-label.is-nudge {
+  color: inherit;
+  font-style: normal;
+  animation: htc-nudge 1600ms ease-out;
+}
+
+@keyframes htc-nudge {
+  0% {
+    opacity: 0.4;
+    transform: translateY(1px);
+  }
+  15%,
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Screen-reader-only instructions and status announcements. */
+.htc-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.htc-sm .htc-fill {
+  padding: 0 10px;
+}
+
+.htc-spin {
+  animation: htc-spin 900ms linear infinite;
+}
+
+@keyframes htc-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Inside admin sheets the actions row is a right-aligned flex row; the hold
+   button keeps its intrinsic width and never stretches. */
+.sheet-actions > .htc {
+  flex: 0 0 auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .htc {
+    transition: none;
+  }
+
+  .htc-fill {
+    transition-duration: 0ms !important;
+  }
+}

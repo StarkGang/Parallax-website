@@ -16,6 +16,8 @@ from app.db.session import get_db
 from app.integrations.storage import get_document_storage
 from app.schemas.registration import (
     AdminRegistrationDetailsUpdate,
+    CancellationApproval,
+    CancellationRejection,
     CategoryChangeDecision,
     RefundAction,
     RegistrationConfigUpdate,
@@ -23,6 +25,7 @@ from app.schemas.registration import (
     RegistrationNote,
     RequestDocuments,
 )
+from app.services import cancellation_requests as cancellation_service
 from app.services import college_registrations as service
 
 router = APIRouter(
@@ -74,6 +77,59 @@ async def update_config(
     await db.commit()
     config = await service.public_config(db, edition_id)
     return {"data": {"result": result, **config}}
+
+
+@router.get("/cancellation-requests")
+async def cancellation_request_queue(
+    edition_id: uuid.UUID,
+    status: str = Query(default="pending", pattern="^(pending|approved|rejected|withdrawn|superseded|all)$"),
+    ctx: AuthContext = Depends(require_permission("registration.write")),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    rows = await cancellation_service.queue(db, edition_id, status=status)
+    return {"data": rows}
+
+
+@router.post("/cancellation-requests/{request_id}/approve")
+async def approve_cancellation_request(
+    edition_id: uuid.UUID,
+    request_id: uuid.UUID,
+    payload: CancellationApproval,
+    request: Request,
+    ctx: AuthContext = Depends(require_permission("registration.write")),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    result = await cancellation_service.approve(
+        db,
+        request,
+        ctx.user,
+        _role(ctx, edition_id),
+        request_id,
+        note=payload.note,
+    )
+    await db.commit()
+    return {"data": result}
+
+
+@router.post("/cancellation-requests/{request_id}/reject")
+async def reject_cancellation_request(
+    edition_id: uuid.UUID,
+    request_id: uuid.UUID,
+    payload: CancellationRejection,
+    request: Request,
+    ctx: AuthContext = Depends(require_permission("registration.write")),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    result = await cancellation_service.reject(
+        db,
+        request,
+        ctx.user,
+        _role(ctx, edition_id),
+        request_id,
+        payload.note,
+    )
+    await db.commit()
+    return {"data": result}
 
 
 @router.get("")
@@ -240,6 +296,7 @@ async def decide(
                 or ctx.has_global("finance.write")
             ),
             refund_amount_paise=payload.refund_amount_paise,
+            refund_stay=payload.refund_stay,
         )
     await db.commit()
     return {"data": await service.admin_detail(db, edition_id, registration_id)}
@@ -281,17 +338,34 @@ async def refund(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     row = await service.registration_by_id(db, edition_id, registration_id)
-    await service.refund_action(
-        db,
-        request,
-        row,
-        ctx.user,
-        _role(ctx, edition_id),
-        action=payload.action,
-        amount_paise=payload.amount_paise,
-        note=payload.note,
-        gateway_refund_id=payload.gateway_refund_id,
-    )
+    if payload.cancel_registration:
+        await service.cancel_and_refund(
+            db,
+            request,
+            row,
+            ctx.user,
+            _role(ctx, edition_id),
+            amount_paise=int(payload.amount_paise or 0),
+            note=payload.note,
+            refund_stay=payload.refund_stay,
+            reason_code=payload.reason_code or "cancellation_fee_retained",
+        )
+    else:
+        await service.refund_action(
+            db,
+            request,
+            row,
+            ctx.user,
+            _role(ctx, edition_id),
+            action=payload.action,
+            amount_paise=payload.amount_paise,
+            note=payload.note,
+            gateway_refund_id=payload.gateway_refund_id,
+            refund_stay=payload.refund_stay,
+            reason_code=payload.reason_code,
+            idempotency_key=payload.idempotency_key,
+            item_id=payload.item_id,
+        )
     await db.commit()
     return {"data": await service.admin_detail(db, edition_id, registration_id)}
 
@@ -309,7 +383,7 @@ async def admin_receipt(
     return {
         "data": {
             "registrationNumber": row.registration_number,
-            "amountPaise": row.fee_paise + (row.additional_paid_paise or 0),
+            "amountPaise": row.fee_paise + (row.additional_paid_paise or 0) + int(row.stay_fee_paise or 0),
             "transactionId": row.transaction_id,
             "paymentStatus": row.payment_status,
             "refundStatus": row.refund_status,

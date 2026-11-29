@@ -38,81 +38,73 @@ export function PaymentProgress({ stage, amount, slow, title, subtitle }) {
   const copy = PAY_COPY[stage] || PAY_COPY.preparing;
   const activeIndex = PAY_STEPS.findIndex(([key]) => key === stage);
   const isSuccess = stage === 'success';
+  const fill = isSuccess || activeIndex >= PAY_STEPS.length - 1 ? 1 : activeIndex === 1 ? 0.5 : 0;
 
   const modalNode = (
     <div className="pay-progress-overlay" role="dialog" aria-modal="true" aria-live="polite">
       <div className={`pay-progress-dialog ${isSuccess ? 'is-success' : ''}`}>
-        {/* Status Icon */}
-        <div className="pay-progress-icon-cell">
-          {isSuccess ? (
-            <div className="pay-icon-success">
-              <Check size={24} strokeWidth={2.5} />
-            </div>
-          ) : (
-            <div className="pay-icon-spinner">
-              <Loader2 size={24} strokeWidth={2.2} className="pay-spin" />
-            </div>
-          )}
+        <div className={`pay-progress-head${isSuccess ? ' is-success' : ''}`}>
+          <span className="pay-progress-head-icon" aria-hidden="true">
+            {isSuccess ? (
+              <Check size={18} strokeWidth={2.4} />
+            ) : (
+              <Loader2 size={18} strokeWidth={2.2} className="pay-spin" />
+            )}
+          </span>
+          <div className="pay-progress-copy">
+            <h3 className="pay-progress-headline">{title || copy.title}</h3>
+            <p className="pay-progress-subline">{subtitle || copy.detail}</p>
+          </div>
         </div>
 
-        <h3 className="pay-progress-headline">{title || copy.title}</h3>
-        <p className="pay-progress-subline">{subtitle || copy.detail}</p>
-
         {amount ? (
-          <div className="pay-progress-badge">
-            <span className="pay-badge-label">Total Amount</span>
-            <span className="pay-badge-value">{money(amount)}</span>
+          <div className="pay-progress-amount">
+            <span>Total payable</span>
+            <b>{money(amount)}</b>
           </div>
         ) : null}
 
-        {/* Events-style hairline divider with faceted diamond */}
-        <div className="pay-progress-diamond-rule" aria-hidden="true">
-          <span className="pay-diamond-line" />
-          <svg viewBox="0 0 24 24" width="16" height="16" className="pay-diamond-svg">
-            <polygon
-              points="12,1.5 22.5,12 12,22.5 1.5,12"
-              fill="#12100b"
-              stroke="#d4af37"
-              strokeWidth="1.2"
-            />
-            <polygon points="12,3.5 18.5,12 12,12" fill="#fde68a" />
-            <polygon points="12,3.5 5.5,12 12,12" fill="#f5d061" />
-            <polygon points="5.5,12 12,20.5 12,12" fill="#b45309" />
-            <polygon points="18.5,12 12,20.5 12,12" fill="#d97706" />
-          </svg>
-          <span className="pay-diamond-line" />
-        </div>
-
-        {/* Stepped Timeline Indicator */}
-        <ol className="pay-progress-stepper">
+        <ol
+          className={`pay-track${isSuccess ? ' is-complete' : ''}`}
+          style={{ '--fill': fill, '--start': activeIndex > 0 ? 0.5 : 0 }}
+          aria-label="Payment progress"
+        >
+          {!isSuccess && activeIndex < PAY_STEPS.length - 1 ? (
+            <span className="pay-track__runner" aria-hidden="true" />
+          ) : null}
           {PAY_STEPS.map(([key, label], index) => {
             const done = isSuccess || index < activeIndex;
-            const active = !done && index === activeIndex;
+            const active = !isSuccess && index === activeIndex;
             return (
-              <li key={key} className={`pay-step-row ${done ? 'is-done' : active ? 'is-active' : 'is-pending'}`}>
-                <div className="pay-step-badge">
+              <li
+                key={key}
+                className={`pay-track__step ${done ? 'is-done' : active ? 'is-active' : 'is-pending'}`}
+              >
+                <span className="pay-track__node" aria-hidden="true" />
+                <span className="pay-track__body">
+                  <span className="pay-track__index">0{index + 1}</span>
+                  <span className="pay-track__label">{label}</span>
+                </span>
+                <span className="pay-track__state" aria-hidden="true">
                   {done ? (
-                    <Check size={11} strokeWidth={3} />
-                  ) : (
-                    <span>{index + 1}</span>
-                  )}
-                </div>
-                <span className="pay-step-text">{label}</span>
-                {active ? <Loader2 size={13} strokeWidth={2.4} className="pay-spin pay-step-inline-spin" /> : null}
+                    <Check size={13} strokeWidth={2.4} />
+                  ) : active ? (
+                    <Loader2 size={13} strokeWidth={2.2} className="pay-spin" />
+                  ) : null}
+                </span>
               </li>
             );
           })}
         </ol>
 
-        {/* Security Assurance */}
         <div className="pay-progress-footer-note">
-          <ShieldCheck size={14} className="pay-shield-svg" />
-          <span>256-Bit SSL Encrypted · Razorpay Payment Gateway</span>
+          <ShieldCheck size={13} strokeWidth={1.8} aria-hidden="true" />
+          <span>256-bit SSL · Razorpay payment gateway</span>
         </div>
 
         {slow && !isSuccess ? (
           <div className="pay-progress-notice">
-            <span>Still waiting on the banking network. Please keep this window open.</span>
+            The banking network is taking longer than usual. Keep this window open.
           </div>
         ) : null}
       </div>

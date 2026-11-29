@@ -1,0 +1,56 @@
+/* Bottom dock for the participant portal — phones only. The desktop portal
+   keeps its sidebar, and the top bar keeps logo / sign out / menu. */
+
+.portal-dock {
+  display: none;
+}
+
+@media (max-width: 899px) {
+  .portal-dock {
+    display: block;
+    position: fixed;
+    right: 0;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+    left: 0;
+    z-index: 65; /* under the top bar (70), over the page and its cards */
+    height: 0;
+    pointer-events: none;
+  }
+
+  .portal-dock .dock {
+    pointer-events: auto;
+  }
+
+  /* Touch has no hover, so the active module keeps its name on screen. */
+  .portal-dock .dock-item.is-active .dock-label {
+    opacity: 1;
+  }
+
+  .portal-dock .dock--bottom .dock-item.is-active .dock-label {
+    transform: translate(-50%, 0);
+  }
+
+  .portal-dock .dock-face {
+    color: rgba(236, 240, 247, 0.78);
+  }
+
+  /* Active state speaks the portal's language: gold hairline, no glow. */
+  .portal-dock .dock-item.is-active .dock-face {
+    background: linear-gradient(180deg, rgba(212, 175, 55, 0.16), rgba(212, 175, 55, 0.05));
+    box-shadow:
+      inset 0 0 0 1px rgba(212, 175, 55, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    color: #f0d9a8;
+  }
+
+  /* Clear the dock at the end of every portal page. */
+  .portal-layout {
+    padding-bottom: 96px !important;
+  }
+}
+
+@media (max-width: 380px) {
+  .portal-dock .dock {
+    --dock-gap: 5px;
+  }
+}

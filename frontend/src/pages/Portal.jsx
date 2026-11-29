@@ -21,6 +21,8 @@ import {
 import { authApi, portalApi, publicApi, registrationApi } from '../lib/api.js';
 import { payOrder } from '../lib/pay.js';
 import { CompleteReceiptSheet } from '../components/CompleteReceiptSheet.jsx';
+import { HoldToConfirm } from '../components/HoldToConfirm.jsx';
+import { PortalDock } from '../components/PortalDock.jsx';
 import { PaymentProgress } from '../components/PaymentProgress.jsx';
 import '../components/PassTierCard.css';
 import { ISTE, LOGO, NSSCE } from './Public.jsx';
@@ -31,6 +33,7 @@ import './PortalMotion.css';
 import { PORTAL_AVATARS, usePortalAvatar } from '../lib/portalAvatar.js';
 import { resolveImageUrl } from '../lib/imageUrl.js';
 import { EventGeneratedPoster } from '../components/EventGeneratedPoster.jsx';
+import TableOfContents from '../components/TableOfContents.jsx';
 import {
   BRANCH_SUGGESTIONS,
   COLLEGE_SUGGESTIONS,
@@ -80,15 +83,7 @@ import {
   clearAsyncCache,
   useAsync,
 } from '../components/ui.jsx';
-
-const PORTAL_NAV = [
-  ['My Pass & Ticket', '/portal/registration'],
-  ['Browse Events', '/portal/events'],
-  ['Teams & Invites', '/portal/teams'],
-  ['My Events & Bills', '/portal/registrations'],
-  ['Instructions & Guide', '/portal/instructions'],
-  ['Profile & Settings', '/portal/profile'],
-];
+import { PORTAL_NAV } from '../lib/portalNav.js';
 
 /**
  * Slides the sidebar's active-route cursor pill between nav links.
@@ -130,6 +125,13 @@ export function PortalLayout() {
   const portalRef = useRef(null);
   const cursorBootedRef = useRef(false);
   const { pathname } = useLocation();
+
+  // The console owns a flat, neutral backdrop. Without this the marketing
+  // pages' warm radial halo bleeds through every portal surface.
+  useEffect(() => {
+    document.body.classList.add('px-portal');
+    return () => document.body.classList.remove('px-portal');
+  }, []);
 
   // Content choreography: the middle column's direct children settle in on
   // first paint, on every tab switch, and after a refresh remount. Transform +
@@ -360,24 +362,6 @@ export function PortalLayout() {
             Sign out
           </Button>
         </Box>
-
-        <nav className="portal-mobile-tabs" aria-label="Participant portal modules">
-          {PORTAL_NAV.map(([label, to, end]) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              className={({ isActive }) => `portal-mobile-tab-item ${isActive ? 'is-active' : ''}`}
-            >
-              <span>{label}</span>
-            </NavLink>
-          ))}
-          {isStaff ? (
-            <Link to="/manage" className="portal-mobile-tab-item portal-mobile-staff-tab">
-              <span>Staff Console ↗</span>
-            </Link>
-          ) : null}
-        </nav>
       </div>
 
       <section className="section portal-layout">
@@ -435,6 +419,9 @@ export function PortalLayout() {
           </Suspense>
         </div>
       </section>
+
+      {/* Phones: one-tap module switching from the bottom edge. */}
+      <PortalDock />
     </div>
   );
 }
@@ -461,6 +448,8 @@ export function PortalRegistrations() {
   const openTeams = myTeams.filter((team) => team.status === 'active');
   const isSuspended = user?.status === 'suspended' || pass.data?.data?.status === 'suspended';
   const [confirm, setConfirm] = useState(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelBusy, setCancelBusy] = useState(false);
   const [message, setMessage] = useState(null);
   const [showReceipt, setShowReceipt] = useState(false);
   const regQuery = useAsync(
@@ -514,24 +503,36 @@ export function PortalRegistrations() {
     }
     return Array.from(groups.values());
   }, [rows, eventById]);
-  const cancelCutoff = confirm?.eventStartsAt
-    ? new Date(confirm.eventStartsAt).getTime() - 24 * 60 * 60 * 1000
-    : null;
-  const cancelLocked = cancelCutoff !== null && Date.now() >= cancelCutoff;
-
-  const cancel = async (id) => {
+  const requestCancellation = async (id) => {
     setMessage(null);
+    setCancelBusy(true);
     try {
-      await portalApi.cancelRegistration(editionId, id);
+      await portalApi.requestCancellation(editionId, id, cancelReason.trim());
       await regs.reload();
       setMessage({
         tone: 'success',
-        text: 'Event cancelled. Any refund waits for admin approval — you are refunded after the admin approves it.',
+        text: 'Cancellation request sent. Your seat stays yours until the organisers approve it, and you are expected to attend meanwhile.',
       });
+      setConfirm(null);
+      setCancelReason('');
     } catch (error) {
       setMessage({ tone: 'error', text: error.message });
     } finally {
-      setConfirm(null);
+      setCancelBusy(false);
+    }
+  };
+
+  const withdrawRequest = async (requestId) => {
+    setMessage(null);
+    try {
+      await portalApi.withdrawCancellationRequest(editionId, requestId);
+      await regs.reload();
+      setMessage({
+        tone: 'success',
+        text: 'Request withdrawn. Your registration stays active and you are expected to attend.',
+      });
+    } catch (error) {
+      setMessage({ tone: 'error', text: error.message });
     }
   };
 
@@ -552,7 +553,7 @@ export function PortalRegistrations() {
               {openTeams.length
                 ? `You are on ${openTeams.length} open team roster${openTeams.length === 1 ? '' : 's'}. Share the invite code with your teammates and lock the roster before the event starts.`
                 : 'Your team rosters are set. Every member has their own event registration.'}{' '}
-              <Link to="/portal/teams" style={{ color: '#38bdf8', fontWeight: 600 }}>
+              <Link to="/portal/teams" style={{ color: '#d8c08c', fontWeight: 600 }}>
                 Manage Teams →
               </Link>
             </InlineMessage>
@@ -691,6 +692,15 @@ export function PortalRegistrations() {
                             <div className="reg-tl-foot">
                               <div className="reg-tl-badges">
                                 <Badge tone={statusInfo.tone}>{statusInfo.label}</Badge>
+                                {row.cancellationRequest?.status === 'pending' ? (
+                                  <Badge tone="warn">Cancellation pending</Badge>
+                                ) : row.cancellationRequest?.status === 'approved' ? (
+                                  <Badge tone="good">Cancellation approved</Badge>
+                                ) : row.cancellationRequest?.status === 'rejected' ? (
+                                  <Badge tone="bad">Cancellation rejected</Badge>
+                                ) : row.cancellationRequest?.status === 'withdrawn' ? (
+                                  <Badge tone="neutral">Request withdrawn</Badge>
+                                ) : null}
                                 {row.refundStatus === 'processed' || row.paymentStatus === 'refunded' ? (
                                   <Badge tone="good">
                                     Refunded {money(row.refundedPaise || row.feePaise)}
@@ -727,19 +737,40 @@ export function PortalRegistrations() {
                                     Receipt <ArrowUpRight size={12} strokeWidth={2} />
                                   </Link>
                                 ) : null}
-                                {row.status !== 'cancelled' ? (
+                                {row.cancellationRequest?.status === 'pending' ? (
+                                  <button
+                                    type="button"
+                                    className="reg-tl-btn"
+                                    onClick={() => withdrawRequest(row.cancellationRequest.id)}
+                                  >
+                                    Withdraw
+                                  </button>
+                                ) : row.status !== 'cancelled' && row.canRequestCancellation ? (
                                   <button
                                     type="button"
                                     className="reg-tl-btn is-danger"
-                                    onClick={() => setConfirm(row)}
+                                    onClick={() => {
+                                      setCancelReason('');
+                                      setConfirm(row);
+                                    }}
                                   >
-                                    Cancel
+                                    Request cancellation
                                   </button>
+                                ) : row.status !== 'cancelled' && row.cancellationBlockReason ? (
+                                  <span className="muted" style={{ fontSize: '12px', maxWidth: '220px' }}>
+                                    {row.cancellationBlockReason}
+                                  </span>
                                 ) : null}
                               </div>
                             </div>
                           </div>
 
+                          {row.cancellationRequest?.status === 'rejected' &&
+                          row.cancellationRequest.decisionNote ? (
+                            <p className="muted" style={{ margin: '6px 0 0', fontSize: '12px' }}>
+                              Organiser note: {row.cancellationRequest.decisionNote}
+                            </p>
+                          ) : null}
                           <div className="reg-tl-banner">
                             {bannerSrc ? (
                               <img
@@ -775,10 +806,18 @@ export function PortalRegistrations() {
               </Link>
             </div>
           ) : null}
-          <Sheet open={Boolean(confirm)} title="Cancel registration" onClose={() => setConfirm(null)}>
+          <Sheet
+            open={Boolean(confirm)}
+            title="Request cancellation"
+            onClose={() => {
+              setConfirm(null);
+              setCancelReason('');
+            }}
+          >
             <p className="muted">
-              Cancel the registration for <b>{confirm?.eventTitle}</b>? Your seat is released
-              immediately and the event ticket is revoked.
+              You are asking the organisers to cancel <b>{confirm?.eventTitle}</b>. Your
+              request must be approved: until it is approved, your registration stays active
+              and you are expected to attend.
             </p>
             <div
               style={{
@@ -791,28 +830,51 @@ export function PortalRegistrations() {
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                <span className="muted">{confirm?.kind === 'included' ? 'Selection Type' : 'Amount you paid'}</span>
-                <b>{confirm?.kind === 'included' ? 'Included with Pass (₹0)' : money(confirm?.feePaise || 0)}</b>
+                <span className="muted">
+                  {confirm?.kind === 'included' ? 'Selection Type' : 'Amount you paid'}
+                </span>
+                <b>
+                  {confirm?.kind === 'included'
+                    ? 'Included with Pass (₹0)'
+                    : money(confirm?.feePaise || 0)}
+                </b>
               </div>
               <p className="muted" style={{ margin: 0, lineHeight: 1.5 }}>
                 {confirm?.kind === 'included'
-                  ? 'This event was selected as part of your pass quota. Cancelling releases your seat immediately and restores 1 event credit so you can choose another event before the 24-hour cutoff.'
-                  : 'No refund is automatic. Your cancellation waits for the registration desk: once the admin approves the refund, the amount is returned to your original payment method.'}
+                  ? 'If the organisers approve, your seat is released and one event credit returns to your pass. Nothing changes until then.'
+                  : 'If the organisers approve, your seat is released and the refund is processed by the finance desk. Finance pays it back once the refund is confirmed.'}
               </p>
-              {cancelLocked ? (
-                <InlineMessage tone="error">
-                  Cancellation is closed: this event starts within 24 hours. Contact the helpdesk if
-                  you cannot attend.
-                </InlineMessage>
-              ) : null}
             </div>
+            <Field
+              label="Why do you need to cancel?"
+              hint="Required — the registration desk reads this before deciding."
+            >
+              <textarea
+                rows="4"
+                value={cancelReason}
+                onChange={(event) => setCancelReason(event.target.value)}
+                placeholder="Explain briefly, e.g. a clashing exam or a medical reason"
+                maxLength={2000}
+              />
+            </Field>
             <div className="sheet-actions">
-              <Button variant="ghost" onClick={() => setConfirm(null)}>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setConfirm(null);
+                  setCancelReason('');
+                }}
+              >
                 Keep it
               </Button>
-              <Button onClick={() => cancel(confirm.id)} disabled={cancelLocked}>
-                Cancel registration
-              </Button>
+              <HoldToConfirm
+                variant="danger"
+                loading={cancelBusy}
+                disabled={cancelReason.trim().length < 10}
+                onConfirm={() => requestCancellation(confirm.id)}
+              >
+                {cancelBusy ? 'Sending request' : 'Hold to send cancellation request'}
+              </HoldToConfirm>
             </div>
           </Sheet>
       <CompleteReceiptSheet
@@ -911,7 +973,7 @@ export function PortalTeams() {
       {needsPass ? (
         <InlineMessage tone="warn">
           You need an active convention pass before you can create or join a team.{' '}
-          <Link to="/portal/registration" style={{ color: '#38bdf8', fontWeight: 600 }}>
+          <Link to="/portal/registration" style={{ color: '#d8c08c', fontWeight: 600 }}>
             Get your pass →
           </Link>
         </InlineMessage>
@@ -1113,9 +1175,9 @@ export function PortalTeams() {
                 <p className="muted">
                   {team.members.length} / {team.maxSize} members ·{' '}
                   {team.status === 'locked' ? (
-                    <span style={{ color: '#fbbf24', fontWeight: 600 }}>🔒 Roster Locked</span>
+                    <span style={{ color: '#d6bd8f', fontWeight: 600 }}>🔒 Roster Locked</span>
                   ) : (
-                    <span style={{ color: '#38bdf8' }}>Forming</span>
+                    <span style={{ color: '#d8c08c' }}>Forming</span>
                   )}
                 </p>
               </div>
@@ -1302,9 +1364,9 @@ export function PortalTeams() {
               Leave &amp; hand over
             </Button>
           ) : null}
-          <Button
+          <HoldToConfirm
             variant="danger"
-            onClick={async () => {
+            onConfirm={async () => {
               const team = confirmLeave;
               setConfirmLeave(null);
               await run(
@@ -1314,8 +1376,8 @@ export function PortalTeams() {
               );
             }}
           >
-            Disband team
-          </Button>
+            Hold to disband team
+          </HoldToConfirm>
         </div>
       </Sheet>
     </>
@@ -1365,7 +1427,7 @@ export function InstructionsPage() {
     {
       title: '5. Cancellations, Refunds & Receipts',
       points: [
-        'Event cancellations are subject to the convention cancellation window and refund policy. Eligible refunds for cancelled paid events are processed once reviewed and confirmed by the finance desk, and their live status is tracked under your events list.',
+        'Event cancellations are subject to the convention cancellation window and refund policy. Eligible refunds for cancelled paid events are processed by the finance desk after review, and the live status is tracked under your events list.',
         'You can view and print your complete consolidated receipt at any time from "My Pass & Ticket" or via "View complete receipt" in "My Events & Bills".',
       ],
     },
@@ -1375,6 +1437,19 @@ export function InstructionsPage() {
         'All registrations, allowances, and refunds are governed by the active edition policy and verification guidelines.',
         'For any questions, discrepancies, or assistance with your pass, events, or refunds, please contact our support desk.',
       ],
+    },
+  ];
+
+  const guideToc = [
+    ...sections.map((sec, index) => ({
+      id: `guide-${index + 1}`,
+      label: sec.title.replace(/^\d+\.\s*/, ''),
+      num: String(index + 1).padStart(2, '0'),
+    })),
+    {
+      id: 'guide-support',
+      label: 'Support',
+      num: String(sections.length + 1).padStart(2, '0'),
     },
   ];
 
@@ -1391,58 +1466,91 @@ export function InstructionsPage() {
           </Link>
         }
       />
-      <div style={{ display: 'grid', gap: 16 }}>
-        {sections.map((sec) => (
-          <Panel key={sec.title}>
-            <h3 style={{ margin: '0 0 10px 0', fontSize: 16 }}>{sec.title}</h3>
-            <ul
-              style={{
-                margin: 0,
-                paddingLeft: 18,
-                display: 'grid',
-                gap: 8,
-                color: 'var(--dim)',
-                lineHeight: 1.6,
-                fontSize: 14,
-              }}
-            >
-              {sec.points.map((pt, idx) => (
-                <li key={idx}>{pt}</li>
-              ))}
-            </ul>
-          </Panel>
-        ))}
-        <Panel>
-          <h3 style={{ margin: '0 0 8px 0', fontSize: 16 }}>Need Help?</h3>
-          <p className="muted" style={{ margin: '0 0 12px 0', fontSize: 14, lineHeight: 1.6 }}>
-            If you require assistance with verification, event bookings, or refunds, please reach
-            out to the organising desk:
-          </p>
-          <div style={{ display: 'grid', gap: 10, fontSize: 14 }}>
-            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-              <span>
-                Email:{' '}
-                <a href={`mailto:${contactEmail}`} style={{ color: '#38bdf8' }}>
-                  {contactEmail}
-                </a>
-              </span>
-              {helpdeskPhone && !/00000/.test(helpdeskPhone) ? (
-                <span>
-                  Phone / WhatsApp:{' '}
-                  <a href={`tel:${helpdeskPhone.replace(/[^\d+]/g, '')}`} style={{ color: '#38bdf8' }}>
-                    {helpdeskPhone}
-                  </a>
-                </span>
-              ) : null}
-            </div>
-            <div style={{ marginTop: 6 }}>
-              <Link to="/contact" className="login-machined-btn is-gold">
-                <span>Open Contact Page</span>
-                <ArrowRight size={14} strokeWidth={2} />
-              </Link>
-            </div>
+
+      <div className="px-manual px-manual--portal">
+        <dl className="px-manual-facts">
+          <div>
+            <dt>Resubmission window</dt>
+            <dd>24 hours</dd>
           </div>
-        </Panel>
+          <div>
+            <dt>Gate credential</dt>
+            <dd>One pass QR</dd>
+          </div>
+          <div>
+            <dt>Refunds</dt>
+            <dd>Finance desk</dd>
+          </div>
+          <div>
+            <dt>Guide sections</dt>
+            <dd>{sections.length}</dd>
+          </div>
+        </dl>
+
+        <div className="px-manual-layout">
+          <TableOfContents items={guideToc} title="On this page" />
+
+          <div className="px-manual-content">
+            {sections.map((sec, index) => (
+              <section
+                key={sec.title}
+                id={`guide-${index + 1}`}
+                className="px-manual-card"
+                aria-labelledby={`guide-${index + 1}-title`}
+              >
+                <header className="px-manual-card-head">
+                  <span className="px-manual-card-num">
+                    {String(index + 1).padStart(2, '0')}
+                  </span>
+                  <h3 id={`guide-${index + 1}-title`}>
+                    {sec.title.replace(/^\d+\.\s*/, '')}
+                  </h3>
+                </header>
+                <ol className="px-manual-points">
+                  {sec.points.map((point, pointIndex) => (
+                    <li key={pointIndex}>{point}</li>
+                  ))}
+                </ol>
+              </section>
+            ))}
+
+            <section
+              id="guide-support"
+              className="px-manual-card"
+              aria-labelledby="guide-support-title"
+            >
+              <header className="px-manual-card-head">
+                <span className="px-manual-card-num">
+                  {String(sections.length + 1).padStart(2, '0')}
+                </span>
+                <h3 id="guide-support-title">Support &amp; assistance</h3>
+              </header>
+              <div className="px-manual-support">
+                <div>
+                  <p className="muted" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.65 }}>
+                    For verification, event bookings, or refunds, reach the organising desk.
+                  </p>
+                  <div className="px-manual-contact">
+                    <div>
+                      <span>Email</span>
+                      <a href={`mailto:${contactEmail}`}>{contactEmail}</a>
+                    </div>
+                    {helpdeskPhone && !/00000/.test(helpdeskPhone) ? (
+                      <div>
+                        <span>Phone / WhatsApp</span>
+                        <a href={`tel:${helpdeskPhone.replace(/[^\d+]/g, '')}`}>{helpdeskPhone}</a>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+                <Link to="/contact" className="login-machined-btn is-gold">
+                  <span>Open Contact Page</span>
+                  <ArrowRight size={14} strokeWidth={2} />
+                </Link>
+              </div>
+            </section>
+          </div>
+        </div>
       </div>
     </>
   );
@@ -1706,7 +1814,7 @@ export function PortalProfile() {
             <span>
               I need hostel accommodation during the convention
               <span className="muted" style={{ display: 'block', fontSize: '12px' }}>
-                Tick this and the accommodation desk will contact you. It is not charged here.
+                Tick this and the accommodation desk will contact you. Any stay charge is added when you complete registration.
               </span>
             </span>
           </label>

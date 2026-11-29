@@ -160,6 +160,12 @@ class Event(Base, UUIDPrimaryKey, Timestamps):
     registration_opens_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     registration_closes_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     requires_approval: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Participants may ask to cancel a booked seat for this event only when the
+    # edition master switch and this toggle are both on. Default true matches
+    # the behaviour every existing event already has.
+    allow_participant_cancellation: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
     icon_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("icons.id", ondelete="SET NULL"))
     banner_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     accent: Mapped[str] = mapped_column(String(24), default="cyan", nullable=False)

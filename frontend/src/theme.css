@@ -547,43 +547,475 @@ h3 {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.03);
+  padding: 4px 9px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.035);
   font: 10px/1.4 var(--mono);
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--muted-light);
+  color: rgba(226, 232, 240, 0.78);
   white-space: nowrap;
 }
 
+/* Status reads through a muted ink and a hairline, never a glowing fill:
+   the tint is barely there, so tables stay calm at a glance. */
 .badge.good {
-  color: #86efac;
-  border-color: rgba(134, 239, 172, 0.28);
-  background: rgba(34, 197, 94, 0.09);
+  color: #a9cdb6;
+  border-color: rgba(160, 195, 172, 0.3);
+  background: rgba(160, 195, 172, 0.07);
 }
 
 .badge.warn {
-  color: #fcd34d;
-  border-color: rgba(252, 211, 77, 0.28);
-  background: rgba(245, 158, 11, 0.09);
+  color: #d6bd8f;
+  border-color: rgba(214, 189, 143, 0.3);
+  background: rgba(214, 189, 143, 0.07);
 }
 
 .badge.bad {
-  color: #fca5a5;
-  border-color: rgba(252, 165, 165, 0.28);
-  background: rgba(239, 68, 68, 0.09);
+  color: #d9a3a6;
+  border-color: rgba(217, 163, 166, 0.3);
+  background: rgba(217, 163, 166, 0.07);
 }
 
 .badge.accent {
-  color: #a5e8ff;
-  border-color: rgba(56, 189, 248, 0.3);
-  background: rgba(56, 189, 248, 0.1);
+  color: #d8c08c;
+  border-color: rgba(212, 175, 55, 0.32);
+  background: rgba(212, 175, 55, 0.08);
 }
 
 .badge.muted {
   color: var(--muted-dark);
+}
+
+/* Ticket header facts.
+   Three different kinds of information used to render as three identical
+   pills (payment, verification, tier), which read as noise. Premium finance
+   UIs separate them: plain sentence-case text, tabular numerals for money,
+   hairlines between facts, and colour only on a 5px status dot. No fill, no
+   border, no glow, no uppercase tracking. */
+.ticket-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 16px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: rgba(244, 244, 245, 0.6);
+}
+
+.ticket-meta__paid {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.ticket-meta__paid-label {
+  font-size: 14px;
+  color: rgba(244, 244, 245, 0.58);
+}
+
+.ticket-meta__amount {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  color: #f4f4f5;
+}
+
+/* Tier is a credential, not a status: it sits under the name as a caption. */
+.ticket-tier {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: rgba(244, 244, 245, 0.66);
+}
+
+/* Ticket header grid: identity and QR on row one, the rail spanning both
+   columns on row two. Explicit areas keep the layout stable at every width. */
+.ticket-card-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'identity qr'
+    'progress progress';
+  align-items: start;
+  gap: 16px 20px;
+}
+
+.ticket-identity {
+  grid-area: identity;
+  min-width: 0;
+}
+
+.ticket-qrbox {
+  grid-area: qr;
+  justify-self: end;
+}
+
+@media (max-width: 620px) {
+  .ticket-card-header {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'identity'
+      'qr'
+      'progress';
+    gap: 18px;
+  }
+
+  /* The QR is a single object: centre the plate under the identity block
+     instead of leaving a full-width white strip with the code at its edge. */
+  .ticket-qrbox {
+    justify-self: center;
+  }
+
+  .ticket-qrbox__caption {
+    text-align: center;
+  }
+
+  .ticket-identity h1 {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Three-stage rail: purchased -> pending -> approved.
+   Flex + space-between pins the first and last diamonds to the card's content
+   edges; one track behind them fills up to the current stage. */
+.ticket-steps {
+  --step-gold: #c9a86a;
+  --step-line: rgba(255, 255, 255, 0.14);
+  --fill: 0.5;
+  position: relative;
+  grid-area: progress;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  width: 100%;
+  max-width: 640px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ticket-steps::before,
+.ticket-steps::after {
+  content: '';
+  position: absolute;
+  top: 4.5px;
+  left: 5px;
+  right: 5px;
+  height: 1px;
+  background: var(--step-line);
+}
+
+.ticket-steps::after {
+  right: auto;
+  width: calc((100% - 10px) * var(--fill));
+  background: linear-gradient(
+    90deg,
+    rgba(201, 168, 106, 0.3) 0%,
+    #e8cf95 50%,
+    rgba(201, 168, 106, 0.4) 70%,
+    rgba(201, 168, 106, 0.3) 100%
+  );
+  background-size: 220% 100%;
+  animation: ticket-flow 3.4s linear infinite;
+}
+
+.ticket-step {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+
+.ticket-steps .ticket-step:first-child {
+  justify-items: start;
+}
+
+.ticket-steps .ticket-step:last-child {
+  justify-items: end;
+}
+
+.ticket-step__marker {
+  width: 10px;
+  height: 10px;
+  border-radius: 1px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: #0d1015;
+  transform: rotate(45deg);
+}
+
+.ticket-step__label {
+  color: rgba(244, 244, 245, 0.62);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.005em;
+  white-space: nowrap;
+}
+
+.ticket-step.is-done .ticket-step__marker {
+  border-color: rgba(24, 18, 6, 0.6);
+  background: linear-gradient(135deg, #efdca6, #b8903f);
+}
+
+.ticket-step.is-done .ticket-step__label {
+  color: rgba(244, 244, 245, 0.82);
+}
+
+.ticket-step.is-active .ticket-step__marker {
+  border-color: rgba(24, 18, 6, 0.6);
+  background: linear-gradient(135deg, #f3e3b4, #c39a45);
+  animation: ticket-ring 2.8s ease-in-out infinite;
+}
+
+.ticket-step.is-active .ticket-step__label {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.ticket-step.is-bad .ticket-step__marker {
+  border-color: rgba(28, 10, 10, 0.6);
+  background: linear-gradient(135deg, #efd3d4, #b97f82);
+}
+
+.ticket-step.is-bad .ticket-step__label {
+  color: #e0b4b6;
+  font-weight: 600;
+}
+
+.ticket-steps.is-bad::after {
+  background: linear-gradient(90deg, rgba(201, 143, 146, 0.35), #c98f92);
+}
+
+/* The glint travels right-to-left while the fill still starts at Pass bought. */
+@keyframes ticket-flow {
+  from {
+    background-position: 180% 0;
+  }
+  to {
+    background-position: -180% 0;
+  }
+}
+
+@keyframes ticket-ring {
+  0%,
+  100% {
+    box-shadow: 0 0 0 3px rgba(201, 168, 106, 0.18);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(201, 168, 106, 0.06);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ticket-steps::after,
+  .ticket-step.is-active .ticket-step__marker {
+    animation: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .ticket-step__label {
+    font-size: 11px;
+  }
+}
+
+/* ---- ticket sections -------------------------------------------------- */
+.ticket-divider {
+  margin: 30px 0 26px !important;
+  border: none !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.1) !important;
+}
+
+.ticket-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  margin-bottom: 18px;
+  border: 1px solid rgba(200, 169, 106, 0.32);
+  border-radius: 10px;
+  background: rgba(200, 169, 106, 0.07);
+}
+
+.ticket-banner.is-bad {
+  border-color: rgba(201, 143, 146, 0.34);
+  background: rgba(201, 143, 146, 0.07);
+}
+
+.ticket-banner__icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  color: #cfb27a;
+}
+
+.ticket-banner.is-bad .ticket-banner__icon {
+  color: #d3a0a2;
+}
+
+.ticket-banner__copy b {
+  display: block;
+  color: #f4f4f5;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.ticket-banner__copy p {
+  margin: 3px 0 0;
+  max-width: 70ch;
+  color: rgba(244, 244, 245, 0.72);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.ticket-perks {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ticket-perk {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: rgba(244, 244, 245, 0.86);
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+
+.ticket-perk svg {
+  flex: none;
+  color: #c9a86a;
+}
+
+.ticket-perks.is-locked .ticket-perk {
+  color: rgba(244, 244, 245, 0.66);
+}
+
+.ticket-perks.is-locked .ticket-perk svg {
+  color: rgba(201, 168, 106, 0.55);
+}
+
+@media (max-width: 760px) {
+  .ticket-perks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ---- QR well ---------------------------------------------------------- */
+.ticket-qrbox {
+  position: relative;
+  width: max-content;
+  max-width: 100%;
+}
+
+.ticket-qrbox__code {
+  margin-inline: auto;
+}
+
+.ticket-qrbox__caption {
+  display: block;
+  margin-top: 6px;
+  color: #3f3f46;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Document-upload progress: a tick and a count, never a badge. The header is
+   a two-column grid so the counter is always anchored to the top-right edge
+   (aligned with the eyebrow) instead of floating against a taller copy block. */
+.doc-section-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px 20px;
+  margin-bottom: 16px;
+}
+
+.doc-section-head__copy {
+  min-width: 0;
+}
+
+.doc-section-head__status {
+  justify-self: end;
+  /* Optical offset from the panel's inner edge, never flush right. */
+  margin-right: clamp(4px, 1.2vw, 12px);
+}
+
+@media (max-width: 560px) {
+  .doc-section-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .doc-section-head__status {
+    justify-self: start;
+    margin-right: 0;
+  }
+}
+
+.doc-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 24px;
+  color: rgba(244, 244, 245, 0.66);
+  white-space: nowrap;
+}
+
+.doc-progress svg {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.doc-progress b {
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  color: #f4f4f5;
+}
+
+.doc-progress.is-ok svg {
+  color: #8fae99;
+}
+
+.doc-progress.is-warn {
+  color: #c8a96a;
+}
+
+.doc-progress.is-warn svg {
+  color: #c8a96a;
+}
+
+.doc-tick {
+  display: inline-flex;
+  align-items: center;
+  color: #8fae99;
+}
+
+.doc-tick svg {
+  display: block;
+}
+
+@media (max-width: 520px) {
+  .ticket-meta {
+    gap: 8px;
+    font-size: 13.5px;
+  }
+  .ticket-meta__amount {
+    font-size: 18px;
+  }
+  .ticket-tier {
+    font-size: 12px;
+  }
 }
 
 /* STATS */
@@ -3104,12 +3536,13 @@ select option:disabled {
 .team-action-note {
   margin: 0;
   padding: 11px 14px;
-  border-radius: 8px;
-  border: 1px solid rgba(56, 189, 248, 0.25);
-  background: rgba(56, 189, 248, 0.06);
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-left: 2px solid rgba(212, 175, 55, 0.5);
+  background: rgba(255, 255, 255, 0.025);
   font-size: 13px;
   line-height: 1.5;
-  color: #cbd5e1;
+  color: rgba(244, 244, 245, 0.74);
 }
 
 .team-action-card .login-machined-btn {
@@ -3121,6 +3554,45 @@ select option:disabled {
   opacity: 0.45;
   cursor: not-allowed;
   transform: none;
+}
+
+/* Phones: create and join are two full-width cards, never two columns that
+   squeeze the select, the invite code, and their buttons into 160px. */
+@media (max-width: 900px) {
+  .portal-columns.team-columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .team-action-card {
+    min-width: 0;
+    padding: 18px 16px;
+  }
+
+  .team-action-card h3 {
+    font-size: 18px;
+  }
+
+  .team-action-card .login-machined-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 520px) {
+  .team-action-card {
+    padding: 16px 14px;
+    gap: 12px;
+  }
+
+  .team-action-head {
+    font-size: 10px;
+  }
+
+  .team-action-note {
+    padding: 10px 12px;
+    font-size: 12.5px;
+  }
 }
 
 @media (max-width: 760px) {
@@ -4737,167 +5209,6 @@ select option:disabled {
   border-color: #e0a96d;
 }
 
-/* Receipt styles */
-.px-receipt-card {
-  background: #ffffff;
-  color: #0f172a;
-  border-radius: 12px;
-  padding: 24px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
-  max-width: 620px;
-  margin: 0 auto;
-  border: 1px solid #e2e8f0;
-}
-
-.px-receipt-card h1,
-.px-receipt-card h2,
-.px-receipt-card h3,
-.px-receipt-card h4,
-.px-receipt-title h2 {
-  color: #0f172a !important;
-}
-
-.px-receipt-card p,
-.px-receipt-card small,
-.px-receipt-card td,
-.px-receipt-card span {
-  color: #1e293b;
-}
-
-.px-receipt-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  border-bottom: 2px solid #0f172a;
-  padding-bottom: 12px;
-  margin-bottom: 16px;
-}
-
-.px-receipt-title h2 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 800;
-  color: #0f172a !important;
-}
-
-.px-receipt-title p {
-  margin: 3px 0 0 0;
-  font-size: 11px;
-  color: #64748b;
-}
-
-.px-receipt-meta-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 10px;
-  background: #f8fafc;
-  padding: 10px 14px;
-  border-radius: 8px;
-  margin-bottom: 16px;
-  border: 1px solid #e2e8f0;
-}
-
-.px-receipt-meta-item small {
-  font-size: 9.5px;
-  text-transform: uppercase;
-  color: #64748b;
-  font-weight: 700;
-  display: block;
-}
-
-.px-receipt-meta-item b {
-  font-size: 11.5px;
-  color: #0f172a;
-  font-family: var(--font-mono, monospace);
-}
-
-.px-receipt-table {
-  width: 100%;
-  border-collapse: collapse;
-  margin-bottom: 16px;
-}
-
-.px-receipt-table th {
-  text-align: left;
-  font-size: 10.5px;
-  text-transform: uppercase;
-  color: #64748b;
-  border-bottom: 1px solid #cbd5e1;
-  padding: 6px 4px;
-}
-
-.px-receipt-table td {
-  padding: 8px 4px;
-  border-bottom: 1px solid #f1f5f9;
-  font-size: 12px;
-  color: #1e293b;
-}
-
-.px-receipt-total-row {
-  font-weight: 800;
-  font-size: 15px;
-  color: #0f172a;
-}
-
-.px-receipt-refs {
-  margin: 0 0 16px 0;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.px-receipt-refs h4 {
-  margin: 0;
-  padding: 8px 12px;
-  background: #f8fafc;
-  border-bottom: 1px solid #e2e8f0;
-  font-size: 10.5px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #475569;
-}
-
-.px-receipt-refs table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.px-receipt-refs th,
-.px-receipt-refs td {
-  padding: 7px 12px;
-  font-size: 11px;
-  text-align: left;
-  vertical-align: top;
-  border-bottom: 1px solid #f1f5f9;
-}
-
-.px-receipt-refs tr:last-child td {
-  border-bottom: 0;
-}
-
-.px-receipt-refs small {
-  display: block;
-  margin-bottom: 2px;
-  font-size: 9px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: #94a3b8;
-}
-
-.px-receipt-txn {
-  display: block;
-  font-family: var(--font-mono, monospace);
-  font-size: 10.5px;
-  line-height: 1.4;
-  color: #0f172a;
-  word-break: break-all;
-}
-
-.px-receipt-note {
-  font-size: 10px;
-  line-height: 1.4;
-  color: #64748b;
-}
 
 @media print {
   /* No @page here. A second @page rule used to override the A4 sheet the
@@ -5453,8 +5764,9 @@ select option:disabled {
 }
 
 .reg-fee-note b {
-  color: var(--cyan);
+  color: #e9d7a4;
   font-size: 16px;
+  font-variant-numeric: tabular-nums;
 }
 
 .reg-doc-list {
@@ -5467,26 +5779,25 @@ select option:disabled {
   align-items: center;
   gap: 14px;
   padding: 14px;
-  border: 1px dashed var(--line-strong);
-  border-radius: var(--radius-control);
-  background: rgba(255, 255, 255, 0.015);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-radius: 12px;
+  background: linear-gradient(180deg, #14161c 0%, #0d0f14 100%);
   flex-wrap: wrap;
 }
 
 .reg-doc.is-uploaded {
-  border-style: solid;
-  border-color: rgba(74, 222, 128, 0.28);
-  background: rgba(74, 222, 128, 0.04);
+  border-color: rgba(212, 175, 55, 0.26);
 }
 
 .reg-doc-icon {
-  width: 42px;
-  height: 42px;
+  width: 40px;
+  height: 40px;
   display: grid;
   place-items: center;
-  border: 1px solid var(--line);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 10px;
-  color: var(--cyan);
+  background: rgba(255, 255, 255, 0.03);
+  color: #d8c08c;
   flex: 0 0 auto;
 }
 
@@ -6128,21 +6439,30 @@ select option:disabled {
   justify-content: space-between;
   align-items: center;
   gap: 16px;
-  border: 1px dashed rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.075);
   border-radius: 14px;
-  padding: 20px;
-  background: rgba(255, 255, 255, 0.02);
-  transition: all 180ms ease;
+  padding: 18px 20px;
+  background: linear-gradient(180deg, #14161c 0%, #0d0f14 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 16px 32px -28px rgba(0, 0, 0, 0.9);
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease;
 }
 
+/* Uploaded reads as a settled document, not a success banner: the same card,
+   one gold hairline, no green wash. */
 .reg-upload-card.is-uploaded {
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(212, 175, 55, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 16px 32px -28px rgba(0, 0, 0, 0.9);
 }
 
 .reg-upload-card.is-dragover {
-  border-color: rgba(255, 255, 255, 0.4);
-  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(212, 175, 55, 0.55);
+  background: linear-gradient(180deg, #171a21 0%, #0f1218 100%);
 }
 
 .reg-upload-card-actions {
@@ -6152,19 +6472,48 @@ select option:disabled {
   flex-shrink: 0;
 }
 
+/* Square-ish, hairline, quiet. Pills read consumer-app; the portal reads
+   editorial, so the upload actions match the cards they sit in. */
 .upload-action-btn {
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
   gap: 8px !important;
-  min-height: 42px !important;
-  padding: 0 18px !important;
-  border-radius: 999px !important;
-  font-size: 13px !important;
+  min-height: 40px !important;
+  padding: 0 16px !important;
+  border-radius: 9px !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.035) !important;
+  color: #e9e9ec !important;
+  font-size: 12.5px !important;
   font-weight: 600 !important;
   text-transform: none !important;
   letter-spacing: normal !important;
   box-shadow: none !important;
+  transition:
+    border-color 160ms ease,
+    color 160ms ease,
+    background-color 160ms ease;
+}
+
+.upload-action-btn:hover {
+  border-color: rgba(226, 232, 240, 0.32) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: #f8fafc !important;
+}
+
+.reg-upload-card-actions .MuiButton-root {
+  border-radius: 9px !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.03) !important;
+  color: #e9e9ec !important;
+  font-size: 12.5px !important;
+}
+
+.reg-upload-card-actions .MuiButton-root:hover {
+  border-color: rgba(226, 232, 240, 0.32) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: #f8fafc !important;
 }
 
 .portal-mobile-user-bar {
@@ -6190,17 +6539,6 @@ select option:disabled {
     background: rgba(255, 255, 255, 0.03);
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 12px;
-  }
-
-  .portal-stepper-grid {
-    grid-template-columns: 1fr !important;
-    gap: 8px !important;
-  }
-
-  .portal-step-btn {
-    width: 100% !important;
-    justify-content: flex-start !important;
-    padding: 12px 14px !important;
   }
 
   .field input,
@@ -6254,9 +6592,6 @@ select option:disabled {
   }
 
   .ticket-card-header {
-    flex-direction: column !important;
-    align-items: center !important;
-    text-align: center !important;
     gap: 18px !important;
   }
 }

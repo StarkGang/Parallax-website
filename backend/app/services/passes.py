@@ -494,6 +494,18 @@ async def sync_included_registrations(
     if user_pass.status != "active":
         return
 
+    # An empty selection is the normal case, not a request to cancel everything.
+    # The booking flow (build_quote/consume_quote) creates ``kind="included"``
+    # registrations but never writes IncludedEventSelection rows, so
+    # ``selections_for`` returns ``[]`` for every pass holder. Treating that as
+    # "keep nothing" cancelled a pass holder's free event seats the instant the
+    # desk approved the pass (paid add-on seats were untouched, which is why only
+    # the free ones showed "Cancelled by User"). Attendee-initiated removals are
+    # handled explicitly by the basket/remove endpoints, which cancel the specific
+    # seat and delete its selection row, so there is nothing to reconcile here.
+    if not event_ids:
+        return
+
     # A saved selection is not a promise that the event is still running. Events
     # closed after the selection was saved used to be re-confirmed by the next
     # sync, which handed a cancelled event's seat and ticket back to the holder.
@@ -528,6 +540,10 @@ async def sync_included_registrations(
         if event_id not in keep and row.status != "cancelled":
             row.status = "cancelled"
             row.cancelled_at = datetime.now(UTC)
+            # Without this the payload's ``cancelled_by or "user"`` fallback
+            # mislabels a selection-driven cancellation as the attendee's own.
+            row.cancelled_by = "system"
+            row.cancellation_reason = "Removed from the pass's included selection"
             await revoke_for_registration(db, row.id)
 
     for eid in keep:

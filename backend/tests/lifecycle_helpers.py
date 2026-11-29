@@ -1242,7 +1242,14 @@ def _i6_refund_rows_agree(snap: Snapshot) -> None:
         _fail("I6", "registration refund_status=completed but no processed refund row")
     # A gateway can fail before any refund row is written (refund_status=failed,
     # no rows); that is a data gap worth reporting, not an invariant breach.
-    if processed and reg_status not in ("completed", "processing", "initiated"):
+    if processed and reg_status not in (
+        "completed",
+        "processing",
+        "initiated",
+        # A settled partial refund on a still-paid registration keeps the
+        # registration in the dedicated partial state.
+        "partially_refunded",
+    ):
         _fail(
             "I6",
             f"processed refund rows exist but registration refund_status={reg_status}",

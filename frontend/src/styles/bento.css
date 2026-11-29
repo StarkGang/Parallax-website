@@ -1,0 +1,336 @@
+/* ==========================================================================
+   BENTO SURFACE — the single card language for the participant portal.
+
+   Ported from the MagicBento tokens (surface gradient, hairline edge, inset
+   highlight, well/tile radius, muted ink) and applied to the generic
+   components the portal already uses: Panels, Alerts, Buttons, inputs,
+   badges, sheets, steppers, pills and the upload cards. No glow, no neon,
+   no dashed outlines. Gold is the only accent.
+   ========================================================================== */
+
+.portal-layout,
+.portal-dock,
+.sheet {
+  --mb-surface: linear-gradient(180deg, #14161c 0%, #0d0f14 100%);
+  --mb-surface-flat: #101319;
+  --mb-edge: rgba(255, 255, 255, 0.075);
+  --mb-highlight: rgba(255, 255, 255, 0.06);
+  --mb-tile: linear-gradient(180deg, #1a1d25 0%, #13161c 100%);
+  --mb-well: rgba(255, 255, 255, 0.03);
+  --mb-well-edge: rgba(255, 255, 255, 0.07);
+  --mb-ink: #f4f4f5;
+  --mb-muted: rgba(244, 244, 245, 0.58);
+  --mb-faint: rgba(244, 244, 245, 0.34);
+  --mb-line: rgba(244, 244, 245, 0.1);
+  --mb-radius: 16px;
+  --mb-inner-radius: 10px;
+  --mb-gold: #d4af37;
+  --mb-gold-ink: #d8c08c;
+  --mb-gold-soft: rgba(212, 175, 55, 0.08);
+  --mb-bad-ink: #d9a3a6;
+  --mb-shadow:
+    inset 0 1px 0 var(--mb-highlight),
+    0 18px 40px -30px rgba(0, 0, 0, 0.9);
+}
+
+/* ---- panels, cards, alerts --------------------------------------------- */
+
+.portal-layout .MuiPaper-root,
+.sheet .MuiPaper-root {
+  border: 1px solid var(--mb-edge) !important;
+  border-radius: var(--mb-radius) !important;
+  background: var(--mb-surface) !important;
+  box-shadow: var(--mb-shadow) !important;
+  color: var(--mb-ink) !important;
+}
+
+.portal-layout .MuiAlert-root {
+  border: 1px solid var(--mb-edge) !important;
+  border-left: 2px solid rgba(212, 175, 55, 0.5) !important;
+  border-radius: 12px !important;
+  background: var(--mb-surface) !important;
+  box-shadow: var(--mb-shadow) !important;
+  color: rgba(244, 244, 245, 0.78) !important;
+  font-size: 12.5px !important;
+}
+
+.portal-layout .MuiAlert-root .MuiAlert-icon {
+  color: var(--mb-gold-ink) !important;
+}
+
+.portal-layout .MuiAlert-root .MuiAlert-message {
+  padding: 10px 0 !important;
+}
+
+.portal-layout .MuiAlert-root.MuiAlert-standardError,
+.portal-layout .MuiAlert-root.MuiAlert-outlinedError {
+  border-left-color: rgba(217, 163, 166, 0.62) !important;
+}
+
+.portal-layout .MuiAlert-root.MuiAlert-standardError .MuiAlert-icon,
+.portal-layout .MuiAlert-root.MuiAlert-outlinedError .MuiAlert-icon {
+  color: var(--mb-bad-ink) !important;
+}
+
+/* ---- buttons ------------------------------------------------------------ */
+
+.portal-layout .MuiButton-root,
+.sheet .MuiButton-root {
+  min-height: 40px;
+  padding: 0 14px !important;
+  border-radius: 9px !important;
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+  box-shadow: none !important;
+}
+
+.portal-layout .MuiButton-outlined,
+.sheet .MuiButton-outlined {
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.03) !important;
+  color: #e9e9ec !important;
+}
+
+.portal-layout .MuiButton-outlined:hover,
+.sheet .MuiButton-outlined:hover {
+  border-color: rgba(212, 175, 55, 0.5) !important;
+  background: var(--mb-gold-soft) !important;
+  color: #f0d9a8 !important;
+}
+
+.portal-layout .MuiButton-contained:not(.MuiButton-colorError),
+.sheet .MuiButton-contained:not(.MuiButton-colorError) {
+  border: 1px solid rgba(212, 175, 55, 0.62) !important;
+  background: linear-gradient(180deg, #f2ddab 0%, #d4af37 100%) !important;
+  color: #17130a !important;
+}
+
+.portal-layout .MuiButton-contained:not(.MuiButton-colorError):hover,
+.sheet .MuiButton-contained:not(.MuiButton-colorError):hover {
+  filter: brightness(1.05);
+}
+
+.portal-layout .MuiButton-contained.MuiButton-colorError {
+  border: 1px solid rgba(217, 163, 166, 0.44) !important;
+  background: rgba(217, 163, 166, 0.14) !important;
+  color: #f3c9cb !important;
+}
+
+.portal-layout .MuiButton-root.Mui-disabled,
+.sheet .MuiButton-root.Mui-disabled {
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  background: rgba(255, 255, 255, 0.02) !important;
+  color: rgba(244, 244, 245, 0.32) !important;
+}
+
+/* ---- fields ------------------------------------------------------------- */
+
+.portal-layout .MuiOutlinedInput-root,
+.sheet .MuiOutlinedInput-root,
+.portal-layout .field input,
+.portal-layout .field select,
+.portal-layout .field textarea {
+  border: 1px solid var(--mb-well-edge) !important;
+  border-radius: 10px !important;
+  background: var(--mb-well) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
+  color: var(--mb-ink) !important;
+  font-size: 13px !important;
+}
+
+.portal-layout .MuiOutlinedInput-root:hover,
+.portal-layout .field input:hover,
+.portal-layout .field select:hover,
+.portal-layout .field textarea:hover {
+  border-color: rgba(255, 255, 255, 0.16) !important;
+}
+
+.portal-layout .MuiOutlinedInput-root.Mui-focused,
+.sheet .MuiOutlinedInput-root.Mui-focused,
+.portal-layout .field input:focus,
+.portal-layout .field select:focus,
+.portal-layout .field textarea:focus {
+  border-color: rgba(212, 175, 55, 0.55) !important;
+  box-shadow: 0 0 0 3px rgba(212, 175, 55, 0.1) !important;
+  outline: none !important;
+}
+
+.portal-layout .field > .MuiTypography-overline,
+.portal-layout .field > span {
+  color: var(--mb-faint) !important;
+  font-family: var(--mono);
+  font-size: 9.5px !important;
+  letter-spacing: 0.16em !important;
+  text-transform: uppercase;
+}
+
+/* ---- badges, pills, chips ---------------------------------------------- */
+
+.portal-layout .badge {
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  border-radius: 5px !important;
+  background: rgba(255, 255, 255, 0.035) !important;
+  color: rgba(244, 244, 245, 0.72) !important;
+  font-family: var(--mono) !important;
+  font-size: 9.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.14em !important;
+  text-transform: uppercase !important;
+}
+
+.portal-layout .badge.accent,
+.portal-layout .badge.warn {
+  border-color: rgba(212, 175, 55, 0.3) !important;
+  background: var(--mb-gold-soft) !important;
+  color: var(--mb-gold-ink) !important;
+}
+
+.portal-layout .badge.good {
+  border-color: rgba(169, 205, 182, 0.3) !important;
+  background: rgba(169, 205, 182, 0.07) !important;
+  color: #a9cdb6 !important;
+}
+
+.portal-layout .badge.bad {
+  border-color: rgba(217, 163, 166, 0.3) !important;
+  background: rgba(217, 163, 166, 0.07) !important;
+  color: var(--mb-bad-ink) !important;
+}
+
+.portal-layout .pill {
+  border: 1px solid var(--mb-well-edge);
+  border-radius: 5px;
+  padding: 4px 8px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--mb-muted);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.portal-layout .MuiChip-root {
+  border-radius: 5px !important;
+  border: 1px solid var(--mb-well-edge) !important;
+  background: rgba(255, 255, 255, 0.03) !important;
+  font-size: 11px !important;
+}
+
+/* ---- steppers, tabs, toolbars ------------------------------------------ */
+
+.portal-mobile-user-bar {
+  border: 1px solid var(--mb-edge) !important;
+  border-radius: var(--mb-radius) !important;
+  background: var(--mb-surface) !important;
+  box-shadow: var(--mb-shadow) !important;
+}
+
+.portal-layout .table-filters,
+.portal-layout .roster-toolbar {
+  border: 1px solid var(--mb-edge) !important;
+  border-radius: var(--mb-inner-radius) !important;
+  background: var(--mb-surface-flat) !important;
+  padding: 12px 14px !important;
+}
+
+/* ---- upload cards ------------------------------------------------------- */
+
+.portal-layout .reg-upload-card {
+  border: 1px solid var(--mb-edge) !important;
+  border-radius: 14px !important;
+  background: var(--mb-surface) !important;
+  box-shadow: var(--mb-shadow) !important;
+}
+
+.portal-layout .reg-upload-card.is-uploaded {
+  border-color: rgba(212, 175, 55, 0.26) !important;
+}
+
+/* ---- tables ------------------------------------------------------------- */
+
+.portal-layout .data-table th {
+  border-bottom: 1px solid var(--mb-line) !important;
+  color: var(--mb-faint) !important;
+  font-family: var(--mono);
+  font-size: 9.5px !important;
+  letter-spacing: 0.14em !important;
+  text-transform: uppercase !important;
+}
+
+.portal-layout .data-table td {
+  border-bottom: 1px solid rgba(244, 244, 245, 0.06) !important;
+  color: rgba(244, 244, 245, 0.82) !important;
+  font-size: 12.5px !important;
+}
+
+.portal-layout .data-table tr:hover td {
+  background: rgba(255, 255, 255, 0.025) !important;
+}
+
+/* ---- typography --------------------------------------------------------- */
+
+.portal-layout .MuiTypography-h3 {
+  font-size: 15px !important;
+  font-weight: 650 !important;
+  letter-spacing: -0.01em !important;
+}
+
+.portal-layout .MuiTypography-h4 {
+  font-size: 17px !important;
+  letter-spacing: -0.015em !important;
+}
+
+.portal-layout p.muted,
+.portal-layout .muted {
+  color: var(--mb-muted) !important;
+  font-size: 13px !important;
+  line-height: 1.5 !important;
+}
+
+/* empty states: a hairline well, never a dashed AI placeholder */
+.portal-layout .empty {
+  border: 1px solid var(--mb-edge) !important;
+  border-radius: var(--mb-inner-radius) !important;
+  background: rgba(255, 255, 255, 0.02) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03) !important;
+}
+
+/* the entry ticket: one bento card, gold hairline, no navy frame */
+.portal-layout .px-ticket {
+  border: 1px solid rgba(212, 175, 55, 0.2) !important;
+  border-radius: var(--mb-radius) !important;
+  background: var(--mb-surface) !important;
+  box-shadow:
+    0 28px 56px -30px rgba(0, 0, 0, 0.95),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
+}
+
+.portal-layout .px-ticket h1 {
+  font-family: var(--mono);
+  font-size: clamp(19px, 3.4vw, 26px);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.portal-layout .px-ticket hr {
+  border: none;
+  border-top: 1px solid var(--mb-line);
+  margin: 20px 0;
+}
+
+.portal-layout .px-ticket hr.ticket-divider {
+  margin: 30px 0 26px;
+}
+
+.portal-layout .px-ticket .badge {
+  height: 24px;
+  padding: 0 9px;
+}
+
+@media (max-width: 599px) {
+  .portal-layout .px-ticket .ticket-card-header {
+    flex-direction: column;
+    gap: 14px;
+  }
+}

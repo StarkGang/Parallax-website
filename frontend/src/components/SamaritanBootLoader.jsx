@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-const LOGO = `${import.meta.env.BASE_URL}images/Parallax Brochure Design Assets/Parallax Design Utilities/logos/logo.webp`;
+const LOGO = `${import.meta.env.BASE_URL}images/brand/logo.webp`;
 
 const PARALLAX_LOGS = [
   '[eth0] LINK_ESTABLISHED',
