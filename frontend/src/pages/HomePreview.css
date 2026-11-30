@@ -328,6 +328,12 @@
   transition: transform 0.08s linear;
 }
 
+/* Tactile press: the card pushes in on pointer-down, springs back on release. */
+.px-card:active {
+  --lift: 2px;
+  transition: transform 0.12s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 /* A deeper arc: side panels turn inward, the centre steps forward. */
 @media (min-width: 1100px) {
   .px-card:nth-child(1) {

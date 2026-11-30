@@ -1309,35 +1309,44 @@ export function Home() {
     return () => ctx.revert();
   }, []);
 
+  // Mascot stage chatter. Driven by an IntersectionObserver + one ScrollTrigger
+  // threshold instead of a per-frame window scroll listener (which read
+  // getBoundingClientRect on every tick and thrashed layout). The observer
+  // fires only when the discover section crosses ~72% of the viewport; the
+  // trigger fires once the user clears the opening panel.
   useEffect(() => {
+    if (prefersReducedMotion()) return undefined;
     let lastStage = 'hero';
-    const onScroll = () => {
-      const y = window.scrollY || 0;
-      const vh = window.innerHeight || 800;
-      const discoverEl = document.getElementById('discover');
-      const discoverTop = discoverEl ? discoverEl.getBoundingClientRect().top : Infinity;
-
-      let stage = 'hero';
-      if (discoverTop < vh * 0.72) {
-        stage = 'discover';
-      } else if (y > vh * 0.35) {
-        stage = 'frames';
-      }
-
-      if (stage !== lastStage) {
-        lastStage = stage;
-        if (stage === 'hero') {
-          mascotSay('Scroll down, the real show starts just below!');
-        } else if (stage === 'frames') {
-          mascotSay('Keep scrolling… almost there!');
-        } else if (stage === 'discover') {
-          mascotSay("Oh, that's me staring at those 3! What would you choose?");
-        }
+    const say = (stage) => {
+      if (stage === lastStage) return;
+      lastStage = stage;
+      if (stage === 'hero') {
+        mascotSay('Scroll down, the real show starts just below!');
+      } else if (stage === 'frames') {
+        mascotSay('Keep scrolling… almost there!');
+      } else if (stage === 'discover') {
+        mascotSay("Oh, that's me staring at those 3! What would you choose?");
       }
     };
 
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    const discoverEl = document.getElementById('discover');
+    const io = new IntersectionObserver(
+      ([entry]) => say(entry.isIntersecting ? 'discover' : 'frames'),
+      { rootMargin: '0px 0px -28% 0px', threshold: 0 },
+    );
+    if (discoverEl) io.observe(discoverEl);
+
+    const framesTrigger = ScrollTrigger.create({
+      start: () => Math.round(window.innerHeight * 0.35),
+      end: 'max',
+      onEnter: () => say('frames'),
+      onLeaveBack: () => say('hero'),
+    });
+
+    return () => {
+      io.disconnect();
+      framesTrigger.kill();
+    };
   }, []);
 
   return (

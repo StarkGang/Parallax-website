@@ -1,7 +1,8 @@
-import React, { Component, useEffect, useRef } from 'react';
+import React, { Component, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, Inbox, X } from 'lucide-react';
+import { pushToast } from './ToastStack.jsx';
 
 // Cache/hooks stay in one place; only the visual primitives are re-drawn here.
 export { useAsync, useDebounced, clearAsyncCache } from './ui.jsx';
@@ -243,24 +244,20 @@ export function InlineMessage({ tone = 'info', children }) {
   );
 }
 
+/**
+ * Shows an action result as a toast in the bottom-right corner.
+ *
+ * The message floats in at the viewport edge and closes itself; the page
+ * never scrolls to it. The call sites are unchanged — they still pass
+ * { tone, text }.
+ */
 export function Feedback({ message }) {
-  const anchor = useRef(null);
   useEffect(() => {
-    const node = anchor.current;
-    if (!message || !node) return;
-    const viewport = window.innerHeight || document.documentElement.clientHeight;
-    const rect = node.getBoundingClientRect();
-    if (rect.top >= 0 && rect.bottom <= viewport) return;
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
-    node.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+    if (!message) return;
+    pushToast({ kind: message.tone, title: message.text });
   }, [message]);
 
-  if (!message) return null;
-  return (
-    <div ref={anchor}>
-      <InlineMessage tone={message.tone}>{message.text}</InlineMessage>
-    </div>
-  );
+  return null;
 }
 
 export function DataTable({ head, children, empty, title, action }) {

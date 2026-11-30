@@ -1,0 +1,190 @@
+/* ══ Toast stack — dark ═══════════════════════════════════
+   The reference's structure and behaviour, dressed for this
+   site's dark surfaces: solid near-opaque cards (stacked cards
+   must read as separate paper, never a see-through smear), the
+   front one a step prouder, the tucked ones the same paper washed
+   a hair lighter with a faint hairline to read by. Icons carry
+   their own solid colours; type and pills follow the reference. */
+
+.tst {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  /* above every surface that hosts actions: admin dialogs (1300),
+     MUI modals (1300), the admin drawer (1200), the old admin
+     toast (1400). A result must never lose a z-index war. */
+  z-index: 1600;
+  /* the cards are real flow layout, bottom-anchored: the newest at
+     the floor, the older ones stacked above it. Overlap in the
+     closed stack is drawn with transforms on top of this flow, so
+     an unfolding card can only ever push neighbours up — never
+     overlap them, never spill off-screen. */
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-start;
+  align-items: stretch;
+  /* the frame catches the pointer so the list can't slide out from
+     under a cursor crossing the gaps between cards */
+  pointer-events: auto;
+  font-family: var(--sans, 'Plus Jakarta Sans', sans-serif);
+  color: #f4f4f5;
+  --tst-slab: #161b26;
+  --tst-mute: color-mix(in srgb, #ffffff 55%, #161b26);
+  --tst-wash: color-mix(in srgb, #ffffff 7%, #161b26);
+}
+
+.tst-toast {
+  position: relative;
+  width: 100%;
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px 0 16px;
+  border-radius: var(--tst-r, 20px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--tst-slab);
+  transform-origin: 50% 0;
+  box-shadow: 0 18px 40px -20px rgba(0, 0, 0, 0.6);
+  transition: background-color 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
+  cursor: default;
+  overflow: hidden;
+}
+
+/* tucked: the same slab washed a hair lighter, fainter edge —
+   paper behind paper rather than a darkening ramp */
+.tst:not([data-open]) .tst-toast:not([data-front]) {
+  background: color-mix(in srgb, #ffffff 4%, #161b26);
+  border-color: rgba(255, 255, 255, 0.07);
+  box-shadow: none;
+}
+
+/* only the front one is read while stacked; the rest are slivers */
+.tst-toast > * { transition: opacity 220ms ease; }
+
+.tst:not([data-open]) .tst-toast:not([data-front]) > * { opacity: 0; }
+
+/* a cut-off card reads as clickable; an unfolded card is open */
+.tst-toast[data-clamped] { cursor: pointer; }
+.tst-toast[data-open-card] { cursor: default; }
+
+.tst-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.tst-toast[data-kind='success'] .tst-icon { color: #4ade80; }
+.tst-toast[data-kind='error']   .tst-icon { color: #f87171; }
+.tst-toast[data-kind='warning'] .tst-icon { color: #f5b041; }
+.tst-toast[data-kind='info']    .tst-icon { color: var(--tst-mute); }
+
+.tst-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tst-text b {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: -0.01em;
+}
+
+.tst-text span {
+  font-size: 13px;
+  line-height: 17px;
+  color: var(--tst-mute);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: 0;
+}
+
+/* unfolded: the ellipsis comes off, the text wraps, the whole
+   message shows. Top-aligned — a centred scrolling child would
+   clip its own first lines. */
+.tst-toast[data-open-card] {
+  align-items: flex-start;
+}
+
+.tst-toast[data-open-card] .tst-text {
+  padding-top: 12px;
+  max-height: 376px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.tst-toast[data-open-card] .tst-icon { margin-top: 12px; }
+
+.tst-toast[data-open-card] .tst-text b,
+.tst-toast[data-open-card] .tst-text span {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: break-word;
+}
+
+.tst-act {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--tst-wash);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: scale 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  letter-spacing: 0;
+}
+
+.tst-act:active { scale: 0.96; }
+
+.tst-x {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--tst-mute);
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.tst-x:hover {
+  background: var(--tst-wash);
+  color: inherit;
+}
+
+.tst-act:focus-visible,
+.tst-x:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px #e9c46a;
+}
+
+@media (max-width: 420px) {
+  .tst {
+    right: 12px;
+    bottom: 12px;
+    transform: scale(0.92);
+    transform-origin: bottom right;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tst-act, .tst-x, .tst-toast > * { transition: none; }
+}

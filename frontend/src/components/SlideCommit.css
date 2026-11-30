@@ -1,0 +1,221 @@
+/* ══ Slide to commit — golden ═════════════════════════════
+   The site's amber-gold system applied to the commit capsule:
+   a deep navy track with a gold hairline, a solid gold grip with
+   a slow sheen sweeping across it, and a success state that turns
+   the whole capsule gold rather than green — payment done reads
+   as the brand metal, not a traffic light. */
+
+.slide-commit {
+  position: relative;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-y;
+}
+
+.slide-commit__track {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--sc-radius);
+  border: 1px solid rgba(216, 192, 140, 0.38);
+  background:
+    linear-gradient(160deg, #101827 0%, #0b1120 55%, #0d1524 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    inset 0 0 22px rgba(216, 192, 140, 0.05),
+    0 14px 34px -16px rgba(0, 0, 0, 0.7);
+  overflow: hidden;
+  cursor: grab;
+  transition: border-color 200ms ease, box-shadow 200ms ease;
+}
+
+.slide-commit__track:active {
+  cursor: grabbing;
+}
+
+.slide-commit[data-phase='done'] .slide-commit__track {
+  border-color: rgba(233, 196, 106, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 0 0 1px rgba(233, 196, 106, 0.35),
+    0 0 26px rgba(233, 196, 106, 0.28),
+    0 14px 34px -16px rgba(0, 0, 0, 0.7);
+}
+
+.slide-commit[data-phase='error'] .slide-commit__track {
+  border-color: rgba(229, 72, 77, 0.75);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 0 0 1px rgba(229, 72, 77, 0.3),
+    0 0 22px rgba(229, 72, 77, 0.22),
+    0 14px 34px -16px rgba(0, 0, 0, 0.7);
+}
+
+.slide-commit[data-disabled] .slide-commit__track {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: saturate(0.4);
+}
+
+/* ── the resting label ──────────────────────────────────── */
+.slide-commit__label {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.slide-commit__text {
+  grid-area: 1 / 1;
+  font: 600 var(--sc-font) / 1.2 var(--mono, monospace);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #e9d8a6;
+  text-shadow: 0 0 14px rgba(233, 196, 106, 0.35);
+  white-space: nowrap;
+  padding: 0 18px 0 48px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* offscreen twin of the label used to measure the track's width */
+.slide-commit__measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+  font: 600 var(--sc-font) / 1.2 var(--mono, monospace);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.slide-commit__text--error {
+  color: #fca5a5;
+  text-shadow: 0 0 14px rgba(229, 72, 77, 0.4);
+  opacity: 0;
+}
+
+.slide-commit[data-phase='error'] .slide-commit__text--plain { opacity: 0; }
+.slide-commit[data-phase='error'] .slide-commit__text--error { opacity: 1; }
+
+/* ── the gold grip ──────────────────────────────────────── */
+.slide-commit__capsule {
+  position: absolute;
+  top: var(--sc-pad);
+  left: var(--sc-pad);
+  width: calc(100% - var(--sc-pad) * 2);
+  height: calc(100% - var(--sc-pad) * 2);
+  border-radius: var(--sc-grip-r);
+  background:
+    linear-gradient(155deg, #f6dd9a 0%, #e9c46a 38%, #d4a43f 72%, #c1912f 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -2px 4px rgba(120, 84, 20, 0.4),
+    0 6px 18px -6px rgba(233, 196, 106, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.45);
+  outline: none;
+  will-change: transform, clip-path;
+}
+
+.slide-commit__capsule:focus-visible {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -2px 4px rgba(120, 84, 20, 0.4),
+    0 0 0 2px #0b1120,
+    0 0 0 4px rgba(233, 196, 106, 0.8),
+    0 6px 18px -6px rgba(233, 196, 106, 0.55);
+}
+
+/* the sheen: a soft light band drifting across the metal */
+.slide-commit__capsule::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    105deg,
+    transparent 30%,
+    rgba(255, 255, 255, 0.5) 46%,
+    rgba(255, 255, 255, 0.14) 54%,
+    transparent 68%
+  );
+  background-size: 240% 100%;
+  background-position: 120% 0;
+  animation: slide-commit-sheen 3.4s var(--ease-soft, ease) infinite;
+  pointer-events: none;
+}
+
+@keyframes slide-commit-sheen {
+  0% { background-position: 130% 0; }
+  55%, 100% { background-position: -130% 0; }
+}
+
+.slide-commit[data-phase='pending'] .slide-commit__capsule::before,
+.slide-commit[data-phase='done'] .slide-commit__capsule::before {
+  animation: none;
+  opacity: 0;
+}
+
+/* ── what rides inside the grip ─────────────────────────── */
+.slide-commit__content {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.slide-commit__arrow,
+.slide-commit__spin,
+.slide-commit__done {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--sc-on-ink);
+}
+
+.slide-commit__spin { color: #7c5a14; }
+
+.slide-commit__spinner {
+  animation: slide-commit-rotate 0.9s linear infinite;
+}
+
+@keyframes slide-commit-rotate {
+  to { transform: rotate(360deg); }
+}
+
+.slide-commit__done {
+  font: 700 calc(var(--sc-font) - 1px) / 1 var(--mono, monospace);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+/* done: the grip burns a touch brighter gold */
+.slide-commit[data-phase='done'] .slide-commit__capsule {
+  background:
+    linear-gradient(155deg, #ffe9ae 0%, #f2cc6e 45%, #ddb14a 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    inset 0 -2px 4px rgba(120, 84, 20, 0.35),
+    0 0 24px rgba(233, 196, 106, 0.6),
+    0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+/* ── screen-reader live region ──────────────────────────── */
+.slide-commit__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slide-commit__capsule::before { animation: none; opacity: 0.25; }
+  .slide-commit__spinner { animation-duration: 1.6s; }
+}

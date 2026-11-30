@@ -2249,7 +2249,12 @@ select option:disabled {
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 6px 11px;
-  transition: all 0.2s var(--ease);
+  transition:
+    transform 0.2s var(--ease),
+    opacity 0.2s var(--ease),
+    background-color 0.2s var(--ease),
+    border-color 0.2s var(--ease),
+    color 0.2s var(--ease);
   text-decoration: none;
 }
 
@@ -2299,7 +2304,12 @@ select option:disabled {
   border-radius: 8px;
   padding: 6px 10px;
   cursor: pointer;
-  transition: all 0.2s var(--ease);
+  transition:
+    transform 0.2s var(--ease),
+    opacity 0.2s var(--ease),
+    background-color 0.2s var(--ease),
+    border-color 0.2s var(--ease),
+    color 0.2s var(--ease);
 }
 
 .admin-signout-btn:hover {
@@ -2384,7 +2394,12 @@ select option:disabled {
   font-weight: 500;
   color: var(--muted);
   border-radius: 8px;
-  transition: all 0.2s var(--ease);
+  transition:
+    transform 0.2s var(--ease),
+    opacity 0.2s var(--ease),
+    background-color 0.2s var(--ease),
+    border-color 0.2s var(--ease),
+    color 0.2s var(--ease);
   text-decoration: none;
 }
 
@@ -2844,7 +2859,12 @@ select option:disabled {
   text-transform: uppercase;
   text-decoration: none;
   white-space: nowrap;
-  transition: all 180ms ease;
+  transition:
+    transform 180ms ease,
+    opacity 180ms ease,
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease;
 }
 
 .login-machined-btn:hover {
@@ -3375,7 +3395,12 @@ select option:disabled {
   text-transform: uppercase;
   text-decoration: none;
   cursor: pointer;
-  transition: all 0.16s ease;
+  transition:
+    transform 0.16s ease,
+    opacity 0.16s ease,
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
 }
 
 .reg-tl-btn:hover {
@@ -3988,7 +4013,12 @@ select option:disabled {
     border: 1px solid var(--line);
     flex-shrink: 0;
     text-decoration: none;
-    transition: all 0.2s;
+    transition:
+    transform 0.2s,
+    opacity 0.2s,
+    background-color 0.2s,
+    border-color 0.2s,
+    color 0.2s;
   }
 
   .admin-mobile-tab-item.is-active {
@@ -4625,7 +4655,12 @@ select option:disabled {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.2s var(--ease);
+  transition:
+    transform 0.2s var(--ease),
+    opacity 0.2s var(--ease),
+    background-color 0.2s var(--ease),
+    border-color 0.2s var(--ease),
+    color 0.2s var(--ease);
 }
 
 .btn-upload-file:hover {
@@ -4641,7 +4676,12 @@ select option:disabled {
   padding: 7px 12px;
   font-size: 12px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition:
+    transform 0.2s,
+    opacity 0.2s,
+    background-color 0.2s,
+    border-color 0.2s,
+    color 0.2s;
   white-space: nowrap;
 }
 
@@ -4658,7 +4698,12 @@ select option:disabled {
   color: var(--muted-light);
   font: 11.5px var(--sans);
   cursor: pointer;
-  transition: all 0.2s;
+  transition:
+    transform 0.2s,
+    opacity 0.2s,
+    background-color 0.2s,
+    border-color 0.2s,
+    color 0.2s;
 }
 
 .btn-clear-icon:hover {
@@ -5169,7 +5214,12 @@ select option:disabled {
   background: transparent;
   color: #cbd5e1;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    opacity 0.2s ease,
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
 }
 
 .px-role-pill-btn:hover {
@@ -5315,7 +5365,12 @@ select option:disabled {
     border: 1px solid var(--line);
     flex-shrink: 0;
     text-decoration: none;
-    transition: all 0.2s;
+    transition:
+    transform 0.2s,
+    opacity 0.2s,
+    background-color 0.2s,
+    border-color 0.2s,
+    color 0.2s;
   }
 
   .portal-mobile-tab-item.is-active {
@@ -5375,7 +5430,12 @@ select option:disabled {
     0 16px 36px -12px rgba(0, 0, 0, 0.85),
     none;
   overflow: hidden;
-  transition: all 0.3s var(--ease);
+  transition:
+    transform 0.3s var(--ease),
+    opacity 0.3s var(--ease),
+    background-color 0.3s var(--ease),
+    border-color 0.3s var(--ease),
+    color 0.3s var(--ease);
 }
 
 .qr-matrix-surface img {
@@ -5403,7 +5463,12 @@ select option:disabled {
   padding: 4px 10px;
   border-radius: 14px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition:
+    transform 0.2s,
+    opacity 0.2s,
+    background-color 0.2s,
+    border-color 0.2s,
+    color 0.2s;
 }
 
 .qr-mode-pill:hover {

@@ -1,5 +1,6 @@
 import { Component, forwardRef, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { pushToast } from './ToastStack.jsx';
 import {
   Alert,
   AlertTitle,
@@ -445,51 +446,20 @@ export function InlineMessage({ tone = 'info', children }) {
 }
 
 /**
- * Shows an action result and brings it into view.
+ * Shows an action result as a toast in the bottom-right corner.
  *
- * Admin actions sit at the bottom of long panels and inside modals, so a result
- * rendered at the top of the page was often never seen: the operator waited,
- * assumed the click failed, and scrolled up to find the error. Toasts solve
- * this at the viewport edge; this keeps the message where the page already
- * renders it and moves the user to it instead.
+ * Admin actions used to render their result inline and scroll the page to
+ * it, which yanked the operator away from what they were doing. Now the
+ * message floats in at the viewport edge and closes itself; the page never
+ * moves. The call sites are unchanged — they still pass { tone, text }.
  */
 export function Feedback({ message }) {
-  const anchor = useRef(null);
-
   useEffect(() => {
-    const node = anchor.current;
-    if (!message || !node) return;
-    const viewport = window.innerHeight || document.documentElement.clientHeight;
-    const rect = node.getBoundingClientRect();
-    // Already readable: leave the page where the operator left it.
-    if (rect.top >= 0 && rect.bottom <= viewport) return;
-    const reduced =
-      window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
-    const lenis = window.__lenis;
-    // While a dialog is open the page copy sits behind the backdrop: scrolling
-    // it would only move the page the operator returns to. The dialog renders
-    // its own copy, which is the one they can see.
-    const inDialog = Boolean(node.closest('[role="dialog"]'));
-    if (lenis?.isStopped && !inDialog) return;
-    if (lenis?.isStopped || typeof lenis?.scrollTo !== 'function') {
-      // A dialog owns the screen, so scroll its body rather than the page
-      // behind it (native scrolling works inside the sheet).
-      node.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
-      return;
-    }
-    lenis.scrollTo(node, {
-      offset: -104,
-      duration: reduced ? 0 : 0.5,
-      immediate: reduced,
-    });
+    if (!message) return;
+    pushToast({ kind: message.tone, title: message.text });
   }, [message]);
 
-  if (!message) return null;
-  return (
-    <div ref={anchor} style={{ scrollMarginTop: 104 }}>
-      <InlineMessage tone={message.tone}>{message.text}</InlineMessage>
-    </div>
-  );
+  return null;
 }
 
 export function DataTable({ head, children, empty }) {

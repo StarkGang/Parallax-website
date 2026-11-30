@@ -7,7 +7,6 @@ import {
   Backpack,
   Check,
   CheckCircle2,
-  CreditCard,
   Download,
   ExternalLink,
   Eye,
@@ -38,6 +37,7 @@ import { FOOD_OPTIONS, GENDER_OPTIONS, foodLabel, genderLabel } from '../lib/att
 import { useGSAP } from '../lib/motion.js';
 import { pulse, usePortalStagger } from '../lib/motion/portal.js';
 import { BillReceiptContent } from '../components/BillReceiptContent.jsx';
+import SlideCommit from '../components/SlideCommit.jsx';
 import { ReceiptPrinter, printWhenReady, useReceiptPrintStage } from '../components/ReceiptPrinter.jsx';
 import { BrandedQr } from '../components/BrandedQr.jsx';
 import ParallaxIdCard from '../components/ParallaxIdCard.jsx';
@@ -1414,7 +1414,7 @@ export function PortalRegistration() {
         setPayStage('success');
         setPayment(null);
         refresh('Payment confirmed! Your convention ticket has been generated.');
-        return;
+        return 'ok';
       }
       setPayment(order);
 
@@ -1423,7 +1423,7 @@ export function PortalRegistration() {
         await registrationApi.mockPay(editionId, order.orderId);
         setPayment(null);
         refresh('Payment confirmed! Your convention ticket has been generated.');
-        return;
+        return 'ok';
       }
 
       const attendeeUser = {
@@ -1446,7 +1446,7 @@ export function PortalRegistration() {
           tone: 'info',
           text: 'Payment was cancelled or closed. Your registration details and uploaded documents are safely saved. You can complete payment anytime.',
         });
-        return;
+        return 'cancelled';
       }
       if (response.failed) {
         try { await portalApi.releaseOrder(editionId, order.orderId); } catch (_) { /* best effort */ }
@@ -1455,7 +1455,7 @@ export function PortalRegistration() {
           tone: 'error',
           text: response.error?.message || 'Payment failed or was declined by the bank. Please retry or try another payment method in Razorpay.',
         });
-        return;
+        return 'failed';
       }
 
       setPayStage('verifying');
@@ -1484,9 +1484,11 @@ export function PortalRegistration() {
         tone: 'success',
         text: `Payment verified successfully! Welcome to ${edition?.name || 'Parallax 2027'}.`,
       });
+      return 'ok';
     } catch (err) {
       setMessage({ tone: 'error', text: err.message || 'Checkout failed.' });
       setPayStage(null);
+      return 'failed';
     } finally {
       setBusy('');
     }
@@ -2616,7 +2618,7 @@ export function PortalRegistration() {
                   Back to Details
                 </Button>
 
-                <div style={{ display: 'flex', gap: '12px', alignItems: 'center', width: '100%', maxWidth: '340px' }}>
+                <div style={{ display: 'flex', gap: '12px', alignItems: 'center', width: '100%', maxWidth: '300px' }}>
                   {(() => {
                     const bps = Number(policy.platformFeeBps || 0);
                     const exemptUnder = Number(policy.platformFeeExemptUnderPaise || 0);
@@ -2626,20 +2628,25 @@ export function PortalRegistration() {
                         : 0;
                     const payableTotal = fee + pFee;
                     return (
-                      <Button
-                        onClick={startCheckout}
+                      <SlideCommit
+                        label={`Slide to pay ${money(payableTotal)}`}
+                        doneLabel="Paid"
+                        errorLabel="Payment failed"
                         disabled={Boolean(busy) || !verifiedBeforePay}
-                        icon={CreditCard}
-                        className="portal-reg-pay-btn"
-                      >
-                        {busy !== 'checkout'
-                          ? `Pay ${money(payableTotal)} with Razorpay`
-                          : payStage === 'preparing'
-                            ? 'Preparing secure checkout…'
-                            : payStage === 'verifying'
-                              ? 'Verifying payment…'
-                              : 'Complete payment in Razorpay'}
-                      </Button>
+                        onConfirm={async () => {
+                          // The slider needs to know how the checkout ended:
+                          // gold for paid, a red shake for a decline, and a
+                          // quiet slide home when the participant simply
+                          // closed Razorpay (cancelling is not failing).
+                          const outcome = await startCheckout();
+                          if (outcome === 'cancelled') {
+                            throw Object.assign(new Error('Payment cancelled'), { slideNeutral: true });
+                          }
+                          if (outcome !== 'ok') {
+                            throw new Error('Payment failed');
+                          }
+                        }}
+                      />
                     );
                   })()}
                 </div>

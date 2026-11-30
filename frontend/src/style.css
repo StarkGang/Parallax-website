@@ -1381,14 +1381,30 @@ summary:focus-visible {
   margin: 0;
 }
 
+/* ── Pills & tags: one clean system ───────────────────
+   Shared tokens from the PillNav design language: glass surface,
+   hairline edge, muted ink, and a white gradient for the active
+   or hovered state. No mono-uppercase confetti, no glow. */
+:root {
+  --pill-surface: rgba(38, 35, 46, 0.66);
+  --pill-edge: rgba(255, 255, 255, 0.08);
+  --pill-ink: #f4f4f5;
+  --pill-ink-muted: rgba(244, 244, 245, 0.64);
+  --pill-active: linear-gradient(180deg, #ffffff 0%, #ebebf0 100%);
+  --pill-active-ink: #121016;
+}
+
 .pill {
-  display: inline-block;
-  border: 1px solid var(--line-strong);
-  background: rgba(255, 255, 255, 0.03);
-  border-radius: 20px;
-  padding: 5px 10px;
-  font: 9.5px var(--mono);
-  color: var(--muted-light);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--pill-edge);
+  background: var(--pill-surface);
+  border-radius: 999px;
+  padding: 4px 11px;
+  font: 500 11.5px/1.2 var(--sans);
+  letter-spacing: 0.01em;
+  color: var(--pill-ink-muted);
 }
 
 .portal-side nav {
@@ -3370,7 +3386,13 @@ html.lenis, html.lenis body {
   letter-spacing: -0.01em;
   text-decoration: none;
   cursor: pointer;
-  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    transform 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.3s ease,
+    border-color 0.3s ease,
+    color 0.3s ease;
   user-select: none;
   overflow: hidden;
 }
@@ -3482,7 +3504,13 @@ html.lenis, html.lenis body {
   font-weight: 600;
   font-size: 13px;
   border: 1px solid rgba(255, 255, 255, 0.95);
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    transform 0.25s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.25s ease,
+    border-color 0.25s ease,
+    color 0.25s ease;
   box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4);
   text-decoration: none;
 }
@@ -4369,19 +4397,28 @@ p, .prose-grid p, .intro-text p, .venue-copy p {
 }
 
 .lusion-cat-pill,
-.lusion-format-pill {
+.lusion-format-pill,
+.schedule-cat-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-family: var(--mono);
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.75);
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 6px;
-  padding: 3px 8px;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--pill-ink-muted);
+  background: var(--pill-surface);
+  border: 1px solid var(--pill-edge);
+  border-radius: 999px;
+  padding: 0 10px;
   height: 24px;
-  backdrop-filter: blur(8px);
+  transition: color 160ms ease, border-color 160ms ease;
+}
+
+.lusion-cat-pill:hover,
+.schedule-cat-pill:hover {
+  color: var(--pill-ink);
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .lusion-cat-dot {
@@ -4517,13 +4554,19 @@ p, .prose-grid p, .intro-text p, .venue-copy p {
   align-items: center;
   gap: 8px;
   padding: 5px 8px 5px 14px;
-  background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--pill-surface);
+  border: 1px solid var(--pill-edge);
   border-radius: 9999px;
   font-size: 12.5px;
-  font-weight: 600;
-  color: #f1f5f9;
-  transition: all 0.2s ease;
+  font-weight: 500;
+  color: var(--pill-ink);
+  transition:
+    transform 0.2s ease,
+    opacity 0.2s ease,
+    box-shadow 0.2s ease,
+    background 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
 }
 
 .lusion-cta-icon {
@@ -4538,14 +4581,17 @@ p, .prose-grid p, .intro-text p, .venue-copy p {
 }
 
 .lusion-event-card:hover .lusion-cta-pill {
-  background: #ffffff;
-  color: #0a0e17;
-  border-color: #ffffff;
+  background: var(--pill-active);
+  color: var(--pill-active-ink);
+  border-color: transparent;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 6px 16px -6px rgba(0, 0, 0, 0.6);
 }
 
 .lusion-event-card:hover .lusion-cta-icon {
-  background: #0a0e17;
-  color: #ffffff;
+  background: rgba(18, 16, 22, 0.08);
+  color: var(--pill-active-ink);
   transform: translateX(3px);
 }
 
@@ -4737,16 +4783,7 @@ p, .prose-grid p, .intro-text p, .venue-copy p {
 }
 
 .schedule-cat-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--mono);
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.7);
-  background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 6px;
-  padding: 3px 8px;
+  padding: 0 10px;
 }
 
 .schedule-cat-dot {
@@ -5176,13 +5213,16 @@ p {
   display: inline-flex !important;
   align-items: center !important;
   gap: 6px !important;
-  font-family: var(--mono) !important;
-  font-size: 11px !important;
-  color: rgba(255, 255, 255, 0.7) !important;
-  background: transparent !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
-  border-radius: 6px !important;
-  padding: 3px 8px !important;
+  font-family: var(--sans) !important;
+  font-size: 11.5px !important;
+  font-weight: 500 !important;
+  letter-spacing: 0.01em !important;
+  color: var(--pill-ink-muted) !important;
+  background: var(--pill-surface) !important;
+  border: 1px solid var(--pill-edge) !important;
+  border-radius: 999px !important;
+  padding: 0 10px !important;
+  height: 24px !important;
   white-space: nowrap !important;
 }
 
@@ -6580,7 +6620,13 @@ p {
   padding: 18px 12px;
   border-radius: 10px;
   text-decoration: none;
-  transition: all 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    opacity 0.2s ease,
+    box-shadow 0.2s ease,
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
   border-left: 2px solid transparent;
 }
 
@@ -7102,7 +7148,11 @@ p {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  transition: all 0.25s cubic-bezier(0.32, 0.72, 0, 1) !important;
+  transition:
+    transform 0.25s cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 0.25s cubic-bezier(0.32, 0.72, 0, 1),
+    background-color 0.25s ease,
+    border-color 0.25s ease !important;
 }
 
 .contact-channel-card:hover {
@@ -7275,7 +7325,13 @@ p {
   border: 1px solid rgba(255, 255, 255, 0.08);
   color: rgba(255, 255, 255, 0.75);
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    opacity 0.2s ease,
+    box-shadow 0.2s ease,
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
 }
 
 .contact-topic-chip:hover {
@@ -7322,7 +7378,13 @@ p {
   font-size: 14px;
   color: #ffffff;
   font-family: inherit;
-  transition: all 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    opacity 0.2s ease,
+    box-shadow 0.2s ease,
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
 }
 
 .contact-input:focus,
@@ -7361,7 +7423,11 @@ p {
   font-weight: 700;
   border: none;
   cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+  transition:
+    transform 0.2s cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 0.2s cubic-bezier(0.32, 0.72, 0, 1),
+    background-color 0.2s ease,
+    border-color 0.2s ease;
 }
 
 .contact-submit-btn:hover:not(:disabled) {
@@ -7396,7 +7462,12 @@ p {
   border-radius: 10px;
   cursor: pointer;
   box-shadow: 0 4px 14px rgba(2, 132, 199, 0.25);
-  transition: all 0.18s ease;
+  transition:
+    transform 0.18s ease,
+    opacity 0.18s ease,
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease;
 }
 
 .razorpay-checkout-btn:hover:not(:disabled) {
@@ -7545,7 +7616,13 @@ iframe.razorpay-checkout-frame {
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
-  transition: all 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    opacity 0.2s ease,
+    box-shadow 0.2s ease,
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
   flex-shrink: 0;
 }
 

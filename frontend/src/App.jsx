@@ -36,6 +36,8 @@ import MascotProvider from './components/mascot/MascotProvider.jsx';
 import { mascotSay } from './components/mascot/mascotSay.js';
 import { NotFoundPage } from './components/StatePages.jsx';
 import StarfieldBackdrop from './components/StarfieldBackdrop.jsx';
+import { ToastStack } from './components/ToastStack.jsx';
+
 import MfaGate, { StepUpGate } from './components/MfaGate.jsx';
 import {
   About,
@@ -469,6 +471,7 @@ export default function App() {
       {!chromeHidden ? <StarfieldBackdrop /> : null}
       <ScrollToTop />
       <RouteEnter />
+      <ToastStack />
       <a className="skip" href="#main">
         Skip to content
       </a>
