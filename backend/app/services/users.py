@@ -14,7 +14,7 @@ from app.core.errors import Conflict, NotFound, ValidationFailed
 from app.core.permissions import Role, requires_mfa
 from app.core.security import encrypt_pii, hash_token, new_token
 from app.core.sessions import revoke_all_sessions
-from app.models.commerce import ConventionPass, Registration
+from app.models.commerce import ConventionPass, PaymentOrder, Refund, Registration
 from app.models.edition import ConventionEdition
 from app.models.user import (
     EditionMembership,
@@ -385,7 +385,11 @@ async def is_profile_locked(db: AsyncSession, user_id: uuid.UUID) -> bool:
         .where(
             CollegeRegistration.user_id == user_id,
             CollegeRegistration.payment_status.in_(["paid", "completed"]),
-            CollegeRegistration.verification_status != "cancelled",
+            # A rejected registration keeps payment_status "paid"; the pass is
+            # revoked and the money may be on its way back, so it must not keep
+            # the profile locked. "cancelled" is not a value of this column -
+            # every other door check in the codebase excludes "rejected".
+            CollegeRegistration.verification_status != "rejected",
         )
         .limit(1)
     )
@@ -672,6 +676,41 @@ async def set_status(
                 p.status = "cancelled"
                 continue
             p.status = "active"
+            # Suspension queued "pass_not_active" refunds for every seat the
+            # release cascade cancelled. With the account reinstated those
+            # requests are stale, so withdraw them before re-issuing the
+            # ticket - the same pending / processing-without-gateway-id rule
+            # the approve and resubmit flows apply via _cancel_parked_refunds
+            # before reinstating a registration. Only this edition's rows for
+            # this user are touched, and a refund already handed to the
+            # gateway (processing with a gateway id) is left alone.
+            stale_refunds = list(
+                (
+                    await db.execute(
+                        select(Refund)
+                        .join(PaymentOrder, PaymentOrder.id == Refund.order_id)
+                        .where(
+                            PaymentOrder.user_id == user_id,
+                            PaymentOrder.edition_id == p.edition_id,
+                            Refund.reason_code == "pass_not_active",
+                            or_(
+                                Refund.status == "pending",
+                                (Refund.status == "processing")
+                                & Refund.gateway_refund_id.is_(None),
+                            ),
+                        )
+                    )
+                )
+                .scalars()
+            )
+            for request_row in stale_refunds:
+                request_row.status = "cancelled"
+                note_suffix = "Cancelled: account reinstated."
+                request_row.reason_note = (
+                    request_row.reason_note + "\n" + note_suffix
+                    if request_row.reason_note
+                    else note_suffix
+                )
             await issue_for_pass(db, p)
     await record(
         db,

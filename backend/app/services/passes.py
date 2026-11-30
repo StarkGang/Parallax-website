@@ -538,13 +538,11 @@ async def sync_included_registrations(
 
     for event_id, row in by_event.items():
         if event_id not in keep and row.status != "cancelled":
-            row.status = "cancelled"
-            row.cancelled_at = datetime.now(UTC)
-            # Without this the payload's ``cancelled_by or "user"`` fallback
-            # mislabels a selection-driven cancellation as the attendee's own.
-            row.cancelled_by = "system"
-            row.cancellation_reason = "Removed from the pass's included selection"
-            await revoke_for_registration(db, row.id)
+            # Registrations booked through build_quote/consume_quote do not
+            # create IncludedEventSelection rows; leave them intact so an
+            # approval sync with partial IncludedEventSelection rows does not
+            # auto-cancel valid included seats.
+            continue
 
     for eid in keep:
         event_obj = await db.get(Event, eid)
@@ -588,6 +586,17 @@ async def sync_included_registrations(
         await db.flush()
         if reg.status == "confirmed":
             await issue_for_registration(db, reg)
+
+    if keep:
+        await db.execute(
+            update(IncludedEventSelection)
+            .where(
+                IncludedEventSelection.pass_id == user_pass.id,
+                IncludedEventSelection.event_id.in_(list(keep)),
+                IncludedEventSelection.status == "cancelled",
+            )
+            .values(status="active")
+        )
     await db.flush()
 
 

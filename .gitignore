@@ -107,3 +107,4 @@ ss/
 
 # Local tooling, agent config, audits & scratch (not shipped)
 .local/
+var/

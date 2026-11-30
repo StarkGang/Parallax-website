@@ -155,7 +155,7 @@ async def _frozen_allowance(
                     Registration.user_id == user_id,
                     Registration.edition_id == edition_id,
                     Registration.kind == INCLUDED,
-                    Registration.status == "confirmed",
+                    Registration.status.in_(("confirmed", "pending")),
                 )
             )
         ).scalars()
@@ -817,19 +817,25 @@ async def remove_seat(
     entry = aware(event.starts_at) if event is not None else None
     # A cancelled event is always refundable: the attendee did not change plans.
     organiser_cancelled = event is not None and event.status in ("cancelled", "closed")
+    # Same window as cancel_registration: the constant decides when removal
+    # closes. The policy's refund_rules.deadlineHours is a *refund* rule and had
+    # no business blocking removal - a 72-hour refund policy used to lock the
+    # worklist three days early while the notice still promised 24 hours.
+    from app.services.registrations import CANCELLATION_CUTOFF_HOURS
+
     if (
         not organiser_cancelled
         and entry is not None
-        and entry <= datetime.now(UTC) + timedelta(hours=24)
+        and entry <= datetime.now(UTC) + timedelta(hours=CANCELLATION_CUTOFF_HOURS)
     ):
         raise Conflict(
-            "Registrations cannot be removed within 24 hours of the event start. "
-            "Contact the helpdesk if you cannot attend.",
+            f"Registrations cannot be removed within {CANCELLATION_CUTOFF_HOURS} hours "
+            "of the event start. Contact the helpdesk if you cannot attend.",
             code="CANCELLATION_CLOSED",
         )
 
     team_id = reg.team_id
-    was_confirmed = reg.status == "confirmed"
+    was_paid_or_confirmed = reg.status in ("confirmed", "pending")
     reg.status = "cancelled"
     reg.cancelled_at = datetime.now(UTC)
     reg.cancelled_by = "user"
@@ -852,7 +858,7 @@ async def remove_seat(
         "refundPending": False,
         "teamNewLeaderId": None,
     }
-    if was_confirmed:
+    if was_paid_or_confirmed:
         owed = int(reg.fee_paise or 0)
         if owed > 0:
             result.update(
@@ -978,7 +984,7 @@ async def build_worklist(
     covered_ids = {
         row.event_id
         for row in live.values()
-        if row.kind == INCLUDED and row.status == "confirmed"
+        if row.kind == INCLUDED and row.status in ("confirmed", "pending")
     }
     frozen_count = len(covered_ids)
     frozen_value = 0
@@ -1183,7 +1189,7 @@ async def build_worklist(
                 "title": c_ev.title,
                 "feePaise": int(c_reg.fee_paise or 0),
                 "cancelledAt": aware(c_reg.cancelled_at).isoformat() if c_reg.cancelled_at else None,
-                "cancelledBy": c_reg.cancelled_by or "user",
+                "cancelledBy": c_reg.cancelled_by,
                 "cancellationReason": c_reg.cancellation_reason,
                 "refund": refund_info,
             }

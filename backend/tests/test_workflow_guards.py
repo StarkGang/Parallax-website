@@ -142,7 +142,7 @@ async def test_selections_issue_event_tickets_and_cancel_revokes(
     await _ensure_active_pass(client, db_session, edition_id)
 
     cap = (edition.get("policy") or {}).get("includedValueCapPaise") or 10**9
-    event = (
+    candidates = (
         (
             await db_session.execute(
                 select(Event)
@@ -155,13 +155,18 @@ async def test_selections_issue_event_tickets_and_cancel_revokes(
                     Event.starts_at > datetime.now(UTC) + timedelta(hours=25),
                 )
                 .order_by(Event.sort_order)
-                .limit(1)
             )
         )
         .scalars()
-        .first()
     )
-    assert event is not None, "seed has no included-eligible event"
+    # Only an event that still accepts bookings. Another test in the suite leaves
+    # a published event whose registration window opens in a month, and picking
+    # it made this fail with "Registration for '...' is closed" purely because of
+    # test order.
+    from app.services.events import event_open
+
+    event = next((candidate for candidate in candidates if event_open(candidate)), None)
+    assert event is not None, "seed has no bookable included-eligible event"
 
     saved = await client.post(
         f"/api/v1/editions/{edition_id}/basket/events",

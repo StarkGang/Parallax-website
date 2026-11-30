@@ -533,7 +533,7 @@ def document_payload(
             f"/api/v1/editions/{edition_id}/registration/documents/{row.id}/content"
         ),
         "adminContentPath": (
-            f"/api/v1/editions/{edition_id}/admin/registrations/"
+            f"/api/v1/editions/{edition_id}/admin/registration/"
             f"{registration_id}/documents/{row.id}/content"
         ),
     }

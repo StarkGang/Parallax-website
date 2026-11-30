@@ -6,11 +6,12 @@ import os
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -512,6 +513,20 @@ def create_app() -> FastAPI:
                     error=type(exc).__name__,
                 )
         return JSONResponse({"status": "unavailable"}, status_code=503)
+
+    # Every pass and ID-card QR encodes ``{origin}/c/<code>`` (see
+    # services/tickets.py::entry_payload). Nothing served that path: the SPA's
+    # catch-all route answered with "not found", so scanning a printed card with
+    # a phone camera verified nothing. The verification page already exists at
+    # /api/v1/public/c/{code}; this alias keeps every already-issued QR working
+    # without changing the payload format. ``quote`` keeps a hand-typed code from
+    # smuggling a path.
+    @app.get("/c/{code}", include_in_schema=False)
+    async def credential_scan_alias(code: str, request: Request) -> RedirectResponse:
+        target = f"/api/v1/public/c/{quote(code, safe='')}"
+        if request.url.query:
+            target = f"{target}?{request.url.query}"
+        return RedirectResponse(url=target, status_code=307)
 
     # Mounted last so API, health, docs and auth routes always win.
     if _spa_index() is not None:

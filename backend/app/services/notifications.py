@@ -205,7 +205,7 @@ async def seat_confirmation(
 
 
 async def _event_title(db: AsyncSession, event_id: uuid.UUID) -> str | None:
-    from app.models.events import Event  # local import: models module is heavy
+    from app.models.edition import Event  # local import: models module is heavy
 
     event = await db.get(Event, event_id)
     return event.title if event else None

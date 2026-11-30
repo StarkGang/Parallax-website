@@ -13,6 +13,7 @@ dependencies = [
   "sqlalchemy[asyncio]==2.0.40",
   "asyncpg==0.30.0",
   "aiosqlite==0.21.0",
+  "aioboto3==15.5.0",
   "alembic==1.15.2",
   "httpx==0.28.1",
   "PyJWT[crypto]==2.10.1",
@@ -23,7 +24,6 @@ dependencies = [
   "nh3==0.2.21",
   "structlog==25.2.0",
   "python-multipart==0.0.20",
-  "segno==1.6.6",
   "qrcode>=8.0",
   "markdown==3.7",
 ]

@@ -18,6 +18,7 @@ from tests.scenarios.helpers import (
     act_admin_approve,
     act_admin_approve_event_reg,
     act_admin_close_event,
+    act_admin_patch_event,
     act_admin_refund_action,
     act_admin_reject,
     act_basket,
@@ -421,6 +422,202 @@ async def test_included_quota_is_never_oversold(world):
 
     active = [i for i in (await world.state("priya")).included if i["status"] == "active"]
     assert len(active) <= world.ctx.policy.included_event_count
+
+
+# --------------------------------------------------------------------------- #
+# B8. Capacity accounting for approval-gated events
+# --------------------------------------------------------------------------- #
+
+
+async def test_pending_seats_hold_capacity_until_approved(world):
+    """A seat waiting for the desk still occupies the event's capacity.
+
+    ``seats_taken`` used to count only confirmed and reserved rows, so every
+    seat an approval-required event booked (status ``pending``) was invisible
+    to the capacity check: a 2-seat event accepted unlimited bookings with
+    "seats left" showing full, and the desk's approvals confirmed them all.
+    """
+    await world.add_actor("priya")
+    await world.add_actor("rohan")
+    await world.add_actor("meera")
+    await world.add_owner()
+    await _paid(world, "priya")
+    await _paid(world, "rohan")
+    await _paid(world, "meera")
+    ev = await _addon_event(
+        world, "sim-approval-cap", capacity=2, price=0, requires_approval=True
+    )
+
+    await _seat(world, "priya", ev["id"])
+    await _seat(world, "rohan", ev["id"])
+    held = [
+        r
+        for r in await world.event_regs("priya") + await world.event_regs("rohan")
+        if str(r.event_id) == ev["id"]
+    ]
+    assert len(held) == 2, f"expected two held seats, got {len(held)}"
+    assert all(r.status == "pending" for r in held), [r.status for r in held]
+
+    await step_refused(
+        world,
+        "meera: book the now-full approval event",
+        lambda: act_buy_seat_unwrapped(world, "meera", ev["id"]),
+        status=409,
+    )
+
+
+async def test_clearing_the_venue_room_writes_an_empty_room(world):
+    """Patching venueRoom to null must not store the capacity unit string.
+
+    The upsert used to fall through a dead assignment and write
+    "per_participant" into venue_room, which then showed up as the room name
+    on the schedule, the tickets and the admin payload.
+    """
+    await world.add_owner()
+    ev = await _addon_event(world, "sim-venue-clear", capacity=10, price=0)
+    assert ev  # the event exists with a room
+
+    # The admin update route takes a full EventUpsert body; build it from the
+    # stored row and clear only the room.
+    from app.models.edition import Event as EventRow
+
+    event = await world.db.get(EventRow, uuid.UUID(str(ev["id"])))
+    assert event is not None
+    payload = {
+        "categoryId": str(event.category_id),
+        "slug": event.slug,
+        "title": event.title,
+        "summary": event.summary,
+        "descriptionMd": event.description_md or "",
+        "rulesMd": event.rules_md or "",
+        "prizesMd": event.prizes_md or "",
+        "format": event.format,
+        "teamMinSize": int(event.team_min_size or 1),
+        "teamMaxSize": int(event.team_max_size or 1),
+        "baseValuePaise": int(event.base_value_paise or 0),
+        "includedEligible": bool(event.included_eligible),
+        "addonPricePaise": int(event.addon_price_paise or 0),
+        "capacity": int(event.capacity or 0),
+        "capacityUnit": event.capacity_unit or "participants",
+        "startsAt": event.starts_at.isoformat(),
+        "endsAt": event.ends_at.isoformat(),
+        "venueRoom": None,
+        "requiresApproval": bool(event.requires_approval),
+        "status": event.status,
+    }
+    patched = await act_admin_patch_event(world, "owner", ev["id"], payload)
+    assert patched.get("venueRoom") in ("", None), patched.get("venueRoom")
+    assert patched.get("venueRoom") != "per_participant"
+
+
+async def test_pass_approved_with_partial_selections_keeps_quote_booked_included_seat(world):
+    """An existing IncludedEventSelection row must not cancel quote-booked included seats on approval."""
+    from app.models.commerce import IncludedEventSelection
+
+    await world.add_actor("priya")
+    await world.add_owner()
+    payload = await _paid(world)
+    eligible = [
+        e for e in world.ctx.events if e.included_eligible and e.format == "individual"
+    ]
+    assert len(eligible) >= 2
+    ev_quote = eligible[0]
+    ev_sel = eligible[1]
+
+    reg = await _seat(world, "priya", str(ev_quote.id))
+    assert reg.kind == "included"
+
+    user_pass = await world.pass_row("priya")
+    world.db.add(
+        IncludedEventSelection(
+            pass_id=user_pass.id,
+            event_id=ev_sel.id,
+            base_value_paise_snapshot=0,
+            status="active",
+        )
+    )
+    await world.db.commit()
+
+    await step(
+        world,
+        "owner: approve the pass with partial IncludedEventSelection",
+        lambda: act_admin_approve(world, "owner", payload["id"]),
+    )
+
+    regs = [r for r in await world.event_regs("priya") if str(r.event_id) == str(ev_quote.id)]
+    assert regs and regs[-1].status in ("confirmed", "pending"), regs[-1].status
+
+
+async def test_pending_included_seats_count_against_included_allowance(world):
+    """Pending (requires_approval) included seats must consume included quota."""
+    from app.services.pricing import _frozen_allowance
+
+    await world.add_actor("priya")
+    await world.add_owner()
+    await _paid(world)
+
+    limit = max(1, int(world.ctx.policy.included_event_count or 1))
+    created = []
+    for i in range(limit + 1):
+        await make_event(
+            world,
+            slug=f"pending-quota-{i}",
+            capacity=10,
+            addon_price_paise=20000,
+            included_eligible=True,
+            requires_approval=True,
+            starts_in_days=27 + i,
+        )
+        created.append({"id": str(world.created_events[-1])})
+
+    for ev in created[:limit]:
+        reg = await _seat(world, "priya", ev["id"])
+        assert reg.kind == "included"
+        assert reg.status == "pending"
+
+    count, _ = await _frozen_allowance(
+        world.db, world.actor("priya").user_id, world.ctx.edition.id
+    )
+    assert count == limit
+
+    # The next eligible event must not be free-covered as included.
+    reg_extra = await _seat(world, "priya", created[limit]["id"])
+    assert reg_extra.kind == "addon", reg_extra.kind
+    assert reg_extra.fee_paise == 20000, reg_extra.fee_paise
+
+
+async def test_removing_paid_pending_seat_queues_refund(world):
+    """Removing a paid seat that is still pending desk approval must queue its refund."""
+    from sqlalchemy import select
+    from app.models.commerce import Refund
+
+    await world.add_actor("priya")
+    await world.add_owner()
+    await _paid(world)
+    ev = await _addon_event(
+        world,
+        "paid-pending-remove",
+        price=35000,
+        requires_approval=True,
+    )
+    reg = await _seat(world, "priya", ev["id"])
+    assert reg.status == "pending"
+    assert reg.fee_paise == 35000
+
+    client = world.actors["priya"].client
+    resp = await client.delete(
+        f"/api/v1/editions/{world.ctx.edition_id}/events/{ev['id']}"
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()["data"]
+    assert body["refundPending"] is True
+    assert body["refundRequestedPaise"] == 35000
+
+    refunds = (
+        await world.db.execute(select(Refund).where(Refund.order_id == reg.order_id))
+    ).scalars().all()
+    assert any(r.status == "pending" and r.amount_paise == 35000 for r in refunds)
+
 
 
 

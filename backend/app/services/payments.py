@@ -1236,15 +1236,33 @@ async def refund_order(
 
     # A pending request created by the cancellation cascades is the same refund:
     # settle that row instead of adding a second one for the same money.
-    refund = (
-        await db.execute(
-            select(Refund).where(
-                Refund.order_id == order.id,
-                Refund.status == "pending",
-                Refund.amount_paise == amount_paise,
+    pending_matches = (
+        (
+            await db.execute(
+                select(Refund).where(
+                    Refund.order_id == order.id,
+                    Refund.status == "pending",
+                    Refund.amount_paise == amount_paise,
+                )
             )
         )
-    ).scalars().first()
+        .scalars()
+        .all()
+    )
+    if execute:
+        # The desk approval (the only execute=True caller) deletes the row it
+        # is settling before calling us, so any pending row still matching
+        # here belongs to a *different* request. Adopting it would consume
+        # someone else's queued refund, so an approval always settles on a
+        # fresh row.
+        refund = None
+    else:
+        if len(pending_matches) > 1:
+            raise ValidationFailed(
+                "Multiple pending refunds match this order and amount; "
+                "specify which request to settle."
+            )
+        refund = pending_matches[0] if pending_matches else None
     # "Accepted by the gateway" is not "settled". A real gateway refund stays
     # ``processing`` until refund.processed arrives (and can still turn into
     # ``failed``, which the old immediate "processed" write made impossible).

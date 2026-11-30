@@ -42,6 +42,10 @@
       "destination": "/api/index.py"
     },
     {
+      "source": "/c/(.*)",
+      "destination": "/api/index.py"
+    },
+    {
       "source": "/(.*\\..*)",
       "destination": "/api/index.py"
     },

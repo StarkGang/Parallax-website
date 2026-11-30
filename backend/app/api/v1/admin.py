@@ -2565,20 +2565,15 @@ async def mark_manual_attendance(
             if team_reg is None:
                 raise Conflict("User does not have an active confirmed registration for this event.")
 
-    existing = (
-        await db.execute(
-            select(AttendanceRecord).where(
-                AttendanceRecord.user_id == payload.user_id,
-                AttendanceRecord.edition_id == edition_id,
-                AttendanceRecord.day == day,
-                (
-                    AttendanceRecord.event_id == payload.event_id
-                    if payload.event_id is not None
-                    else AttendanceRecord.event_id.is_(None)
-                ),
-            )
-        )
-    ).scalar_one_or_none()
+    # A manual mark is a pass-level scan, and the pre-check has to look for the
+    # same row the unique index would collide with. Filtering only on
+    # ``event_id IS NULL`` made a participant with both a gate row and a lunch
+    # row return two records, so ``scalar_one_or_none()`` raised
+    # MultipleResultsFound and the desk got a 500 for a person who was simply
+    # already in.
+    existing = await _attendance_for(
+        db, edition_id, payload.user_id, payload.event_id, day, scope="pass"
+    )
     if existing is not None:
         return {
             "data": {
@@ -2698,6 +2693,29 @@ def _attendee_logistics(registration) -> dict:
     }
 
 
+def _duplicate_card_reply(credential, existing: AttendanceRecord, scope: str) -> dict:
+    return {
+        "data": {
+            "result": "duplicate",
+            "scope": scope,
+            "participantName": credential.name,
+            "credential": credential_service.public_payload(credential),
+            "gender": decode_gender(credential.gender),
+            "foodPreference": decode_food(credential.food_preference),
+            "needsAccommodation": credential.needs_accommodation,
+            # The stored time, not the clock: a repeat scan is an answer about
+            # the first scan, and the desk must see when that was.
+            "checkedInAt": edition_service.aware(existing.checked_in_at).isoformat(),
+            "message": (
+                "Already marked for lunch on this day."
+                if scope == "lunch"
+                else "Already checked in for this day."
+            ),
+            "team": None,
+        }
+    }
+
+
 async def _admit_custom_credential(
     db: AsyncSession,
     request: Request,
@@ -2705,17 +2723,34 @@ async def _admit_custom_credential(
     edition_id: uuid.UUID,
     credential,
     day: str | None,
+    scope: str = "pass",
 ) -> dict:
-    """Admit a studio-issued card and hand the desk the holder's logistics."""
+    """Admit a studio-issued card and hand the desk the holder's logistics.
+
+    A card built from a registration is only a second door to that registration,
+    never a way around it: the same states that void the pass must void the card,
+    and an admission is written to ``attendance_records`` exactly like a ticket
+    scan, so the roster, the exports and the repeat-scan answer stay honest.
+    """
+    day = day or datetime.now(UTC).strftime("%Y-%m-%d")
+    scope = "lunch" if scope == "lunch" else "pass"
+    reg = None
     if credential.registration_id is not None:
         from app.models.registration import CollegeRegistration
 
         reg = await db.get(CollegeRegistration, credential.registration_id)
         if reg is None or reg.edition_id != edition_id:
             raise NotFound("Linked registration was not found in this edition.")
-        if reg.payment_status not in ("paid", "completed") or reg.verification_status == "cancelled":
+        # Rejection is what cancels a pass: `_void_pass_and_documents` revokes the
+        # ticket, so the card must deny the same states or it would walk a rejected
+        # attendee in. "cancelled" is not a real value of this column.
+        if reg.payment_status not in ("paid", "completed") or reg.verification_status in (
+            "rejected",
+            "resubmission_required",
+        ):
             raise Conflict(
-                "This registration has not been paid or has been cancelled. Entry denied.",
+                "This registration is unpaid, rejected or awaiting resubmission. "
+                "Entry denied.",
                 code="PASS_NOT_ACTIVE",
             )
         from app.services import college_registrations as registration_service
@@ -2732,6 +2767,53 @@ async def _admit_custom_credential(
                 "Entry denied - please escalate to the convention lead.",
                 code="USER_SUSPENDED",
             )
+        # A suspended/cancelled pass, a completed refund or a rejected row all
+        # stop the ticket path; they must stop the card path too (a cancelled
+        # edition, for instance, cancels every pass but leaves registrations
+        # approved). The same helper the portal already trusts decides it.
+        from app.services import passes as pass_service
+
+        blocked = await pass_service.pass_gate_blocked(db, reg.user_id, edition_id)
+        if blocked:
+            raise Conflict(
+                "This participant's pass is not active. Entry denied.",
+                code="PASS_NOT_ACTIVE",
+            )
+
+    existing = None
+    if reg is not None:
+        existing = await _attendance_for(db, edition_id, reg.user_id, None, day, scope=scope)
+        if existing is not None:
+            return _duplicate_card_reply(credential, existing, scope)
+
+    rec = None
+    if reg is not None:
+        rec = AttendanceRecord(
+            edition_id=edition_id,
+            user_id=reg.user_id,
+            ticket_id=None,
+            event_id=None,
+            scope=scope,
+            day=day,
+            result="admitted",
+            checked_in_by=ctx.user.id,
+            device_label=f"credential:{credential.code}",
+        )
+        # Two desks scanning the same card race between the SELECT above and this
+        # INSERT; the savepoint turns the loser into the same "already in" answer
+        # instead of a 500. The rollback expires every loaded object, so the row is
+        # re-read afterwards rather than read from `rec`.
+        try:
+            async with db.begin_nested():
+                db.add(rec)
+                await db.flush()
+        except IntegrityError:
+            existing = await _attendance_for(
+                db, edition_id, reg.user_id, None, day, scope=scope
+            )
+            if existing is None:
+                raise
+            return _duplicate_card_reply(credential, existing, scope)
 
     await record(
         db,
@@ -2741,18 +2823,21 @@ async def _admit_custom_credential(
         action="custom_credential.checkin",
         resource_type="custom_credential",
         resource_id=str(credential.id),
-        after={"code": credential.code, "day": day},
+        after={"code": credential.code, "day": day, "scope": scope},
     )
     await db.commit()
     return {
         "data": {
             "result": "admitted",
+            "scope": scope,
             "participantName": credential.name,
             "credential": credential_service.public_payload(credential),
             "gender": decode_gender(credential.gender),
             "foodPreference": decode_food(credential.food_preference),
             "needsAccommodation": credential.needs_accommodation,
-            "checkedInAt": datetime.now(UTC).isoformat(),
+            "checkedInAt": edition_service.aware(
+                rec.checked_in_at if rec is not None else datetime.now(UTC)
+            ).isoformat(),
             "message": f"{credential.role} · {credential.code} admitted",
             "team": None,
         }
@@ -2775,7 +2860,7 @@ async def checkin(
     if credential_service.looks_like_token(payload.token):
         credential = await credential_service.resolve(db, payload.token, edition_id)
         return await _admit_custom_credential(
-            db, request, ctx, edition_id, credential, payload.day
+            db, request, ctx, edition_id, credential, payload.day, payload.scope
         )
     try:
         ticket = await ticket_service.resolve(db, payload.token, edition_id)
@@ -2785,7 +2870,7 @@ async def checkin(
         # failing with "invalid ticket token".
         credential = await credential_service.resolve(db, payload.token, edition_id)
         return await _admit_custom_credential(
-            db, request, ctx, edition_id, credential, payload.day
+            db, request, ctx, edition_id, credential, payload.day, payload.scope
         )
     user = await db.get(User, ticket.user_id)
     # A suspended account must not scan green anywhere: the desk needs to know
@@ -3214,6 +3299,36 @@ async def db_playground_seed(
                 if event.status in ("cancelled", "closed", "draft"):
                     seeded_events.append(
                         {"eventId": str(eid), "title": event.title, "action": "skipped_closed_event"}
+                    )
+                    continue
+                # A refunded order means the money left: re-confirming the seat
+                # would hand back a working ticket for returned money.
+                if existing_reg.order_id is not None:
+                    existing_order = await db.get(PaymentOrder, existing_reg.order_id)
+                    if existing_order is not None and existing_order.status == "refunded":
+                        seeded_events.append(
+                            {
+                                "eventId": str(eid),
+                                "title": event.title,
+                                "action": "skipped_refunded_order",
+                                "detail": "The order for this registration was refunded; re-confirming it would revive a paid seat for returned money.",
+                            }
+                        )
+                        continue
+                # Same capacity guard as the create-new branch: recovery must
+                # not push a cancelled seat back into a full event.
+                from app.services.registrations import _assert_capacity
+
+                try:
+                    await _assert_capacity(db, event)
+                except Exception as exc:  # noqa: BLE001 - reported per event
+                    seeded_events.append(
+                        {
+                            "eventId": str(eid),
+                            "title": event.title,
+                            "action": "skipped_capacity",
+                            "detail": getattr(exc, "message", str(exc))[:120],
+                        }
                     )
                     continue
                 existing_reg.status = "confirmed"

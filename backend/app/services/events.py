@@ -46,7 +46,15 @@ async def seats_taken(db: AsyncSession, event_ids: list[uuid.UUID]) -> dict[uuid
                 select(Registration.event_id, func.count(Registration.id))
                 .where(
                     Registration.event_id.in_(event_ids),
-                    Registration.status.in_(["confirmed", "reserved"]),
+                    # ``pending`` is a held seat: an approval-required event
+                    # books every seat as pending, so excluding it here let a
+                    # 10-seat event accept unlimited bookings (seats_left read
+                    # full) and the desk's approvals then confirmed them all.
+                    # The ``entries`` capacity path already counted pending
+                    # solo rows; this makes the ``participants`` unit match.
+                    Registration.status.in_(
+                        ["confirmed", "reserved", "pending"]
+                    ),
                 )
                 .group_by(Registration.event_id)
             )
@@ -780,8 +788,11 @@ async def upsert_event(
         if field in payload:
             val = payload[field]
             if field == "venue_room" and val is None:
+                # Clearing the room must write an empty room, not the capacity
+                # unit: the dead second assignment used to store the string
+                # "per_participant" as the venue name on the schedule, tickets
+                # and the admin payload.
                 val = ""
-                val = "per_participant"
             setattr(event, field, val)
 
     event.description_html = render_markdown(event.description_md or "")

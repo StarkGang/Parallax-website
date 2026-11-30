@@ -335,7 +335,8 @@ async def create_addon_registrations(
             (
                 await db.execute(
                     select(IncludedEventSelection.event_id).where(
-                        IncludedEventSelection.pass_id == user_pass.id
+                        IncludedEventSelection.pass_id == user_pass.id,
+                        IncludedEventSelection.status != "cancelled",
                     )
                 )
             ).scalars()
@@ -379,7 +380,7 @@ async def create_addon_registrations(
             )
         ).scalar_one_or_none()
         if existing:
-            if existing.status in ("reserved", "pending"):
+            if existing.status == "reserved":
                 # Stale or abandoned unpaid reservation: cancel it cleanly so retry or re-booking succeeds
                 existing.status = "cancelled"
                 existing.cancelled_at = datetime.now(UTC)
@@ -702,7 +703,14 @@ async def expire_reservations(
     await db.execute(
         update(Registration)
         .where(Registration.id.in_(expired_ids))
-        .values(status="cancelled", cancelled_at=now)
+        .values(
+            status="cancelled",
+            cancelled_at=now,
+            # Without an attribution the portal fell back to "Cancelled by
+            # User" for a cancellation the system performed.
+            cancelled_by="system",
+            cancellation_reason="Unpaid hold expired",
+        )
     )
     # A team seat is a roster slot as well as a seat: dropping the row alone
     # left the person on the roster with no seat (and, for a leader, a team
