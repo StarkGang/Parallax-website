@@ -7,7 +7,7 @@ import { alpha, createTheme } from '@mui/material/styles';
  * tuned to it rather than shipping stock Material: deep navy surfaces, the
  * site's violet/cyan accents, softly rounded cards and flat (no glow) elevation.
  */
-export const SURFACE = {
+const SURFACE = {
   base: '#06080e',
   paper: '#0b1120',
   raised: '#101a2e',

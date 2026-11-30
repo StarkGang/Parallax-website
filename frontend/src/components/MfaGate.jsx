@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { QRCodeCanvas } from 'qrcode.react';
 import { ShieldCheck, Download, Copy, Check } from 'lucide-react';
 import { authApi, onStepUpRequired } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
-import { Button, Field, InlineMessage, Panel } from './ui.jsx';
+import { Button, Field, Panel } from './ui.jsx';
+import CodeSlots from './CodeSlots.jsx';
+import {
+  CODE_SLOT_STYLE,
+  MfaChallengeCard,
+  MfaEnrolCard,
+  showMfaError,
+} from './MfaScreens.jsx';
 
 /**
  * Staff authenticator-app gate.
@@ -21,8 +27,23 @@ export default function MfaGate() {
   const [recoveryCode, setRecoveryCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState(null);
   const [busy, setBusy] = useState('');
-  const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
+  const [codeStatus, setCodeStatus] = useState('idle');
+
+  // Keep the slot row in sync with what the user types: any fresh digit clears
+  // a lingering error tint so the next attempt starts clean.
+  const handleCodeChange = useCallback((next) => {
+    setCode(next);
+    if (next) setCodeStatus('idle');
+  }, []);
+
+  // After a rejected code the slots drain on their own; drop the error tint
+  // once that animation has finished so the row returns to idle.
+  useEffect(() => {
+    if (codeStatus !== 'error') return undefined;
+    const timer = setTimeout(() => setCodeStatus('idle'), 1000);
+    return () => clearTimeout(timer);
+  }, [codeStatus]);
 
   const enrolled = Boolean(user?.mfaEnabled);
 
@@ -36,7 +57,7 @@ export default function MfaGate() {
         if (alive) setSetup(body?.data || body);
       })
       .catch((err) => {
-        if (alive) setError(err.message);
+        if (alive) showMfaError(err, 'Could not prepare the authenticator key');
       })
       .finally(() => {
         if (alive) setBusy('');
@@ -48,12 +69,11 @@ export default function MfaGate() {
 
   const requestReset = async () => {
     setBusy('setup');
-    setError(null);
     try {
       const body = await authApi.mfaSetup({ reset: true });
       setSetup(body?.data || body);
     } catch (err) {
-      setError(err.message);
+      showMfaError(err, 'Could not generate a new authenticator key');
     } finally {
       setBusy('');
     }
@@ -63,13 +83,14 @@ export default function MfaGate() {
 
   const enroll = async () => {
     setBusy('verify');
-    setError(null);
     try {
       const body = await authApi.mfaVerify({ code: code.trim() });
+      setCodeStatus('success');
       setRecoveryCodes((body?.data || body)?.recoveryCodes || []);
       // Do not auto-reload here so the user has time to read/download recovery codes
     } catch (err) {
-      setError(err.message);
+      setCodeStatus('error');
+      showMfaError(err, 'Two-factor enrolment failed');
     } finally {
       setBusy('');
     }
@@ -113,14 +134,15 @@ export default function MfaGate() {
 
   const challenge = async () => {
     setBusy('challenge');
-    setError(null);
     try {
       await authApi.mfaChallenge(
         useRecovery ? { recoveryCode: recoveryCode.trim() } : { code: code.trim() },
       );
+      setCodeStatus('success');
       await reload();
     } catch (err) {
-      setError(err.message);
+      if (!useRecovery) setCodeStatus('error');
+      showMfaError(err, useRecovery ? 'That recovery code was not accepted' : 'That code was not accepted');
     } finally {
       setBusy('');
     }
@@ -172,133 +194,38 @@ export default function MfaGate() {
 
   return (
     <div className="admin-gate">
-      <Panel>
-        <h2 className="panel-title">
-          <ShieldCheck size={20} /> Two-factor authentication
-        </h2>
-        {enrolled ? (
-          <>
-            <p className="muted">
-              Enter the current six-digit code from your authenticator app to unlock the admin area.
-            </p>
-            {useRecovery ? (
-              <Field label="Recovery code" hint="One of the codes you saved when you enrolled.">
-                <input
-                  value={recoveryCode}
-                  onChange={(event) => setRecoveryCode(event.target.value)}
-                  autoComplete="one-time-code"
-                />
-              </Field>
-            ) : (
-              <Field label="Authenticator code">
-                <input
-                  value={code}
-                  onChange={(event) => setCode(event.target.value)}
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={8}
-                />
-              </Field>
-            )}
-            {error ? <InlineMessage tone="error">{error}</InlineMessage> : null}
-            <div className="admin-gate-actions">
-              <Button
-                onClick={challenge}
-                disabled={busy === 'challenge' || (useRecovery ? !recoveryCode : code.length < 6)}
-              >
-                {busy === 'challenge' ? 'Checking' : 'Unlock'}
-              </Button>
-              <Button variant="ghost" onClick={() => setUseRecovery((v) => !v)}>
-                {useRecovery ? 'Use authenticator code' : 'Use a recovery code'}
-              </Button>
-              <Button variant="ghost" onClick={logout}>
-                Sign out
-              </Button>
-            </div>
-          </>
-        ) : (
-          <>
-            <p className="muted">
-              Admin accounts use an authenticator app. Scan the code with Google Authenticator,
-              Authy, 1Password or any TOTP app, then enter the six-digit code it shows.
-            </p>
-            {setup?.otpauthUri ? (
-              <div className="mfa-qr">
-                <QRCodeCanvas value={setup.otpauthUri} size={196} includeMargin />
-                <div style={{ marginTop: '12px', textAlign: 'center' }}>
-                  <p className="muted" style={{ marginBottom: '8px' }}>
-                    Can’t scan? Enter this key manually in your authenticator app:
-                  </p>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <code
-                      style={{
-                        padding: '4px 10px',
-                        borderRadius: '4px',
-                        background: 'rgba(255, 255, 255, 0.08)',
-                        border: '1px solid var(--line)',
-                        fontSize: '13px',
-                        letterSpacing: '1px',
-                        fontWeight: 'bold',
-                        userSelect: 'all',
-                      }}
-                    >
-                      {setup.secret || setup.secretPreview}
-                    </code>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      style={{ padding: '4px 10px', height: 'auto', fontSize: '12px' }}
-                      onClick={() => {
-                        const val = setup.secret || setup.secretPreview;
-                        if (val) {
-                          navigator.clipboard?.writeText(val);
-                          setCopied(true);
-                          setTimeout(() => setCopied(false), 2000);
-                        }
-                      }}
-                    >
-                      {copied ? 'Copied!' : 'Copy Key'}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      style={{ padding: '4px 10px', height: 'auto', fontSize: '12px', opacity: 0.8 }}
-                      onClick={requestReset}
-                      disabled={busy === 'setup'}
-                    >
-                      Get New QR Code
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            ) : null}
-            {!setup && busy === 'setup' ? (
-              <InlineMessage tone="info">Preparing your key…</InlineMessage>
-            ) : null}
-            <Field label="Six-digit code">
-              <input
-                value={code}
-                onChange={(event) => setCode(event.target.value)}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={8}
-              />
-            </Field>
-            {error ? <InlineMessage tone="error">{error}</InlineMessage> : null}
-            <div className="admin-gate-actions">
-              <Button
-                onClick={enroll}
-                disabled={busy === 'verify' || !setup || code.trim().length < 6}
-              >
-                {busy === 'verify' ? 'Verifying' : 'Turn on two-factor'}
-              </Button>
-              <Button variant="ghost" onClick={logout}>
-                Sign out
-              </Button>
-            </div>
-          </>
-        )}
-      </Panel>
+      {enrolled ? (
+        <MfaChallengeCard
+          code={code}
+          onCodeChange={handleCodeChange}
+          codeStatus={codeStatus}
+          recoveryCode={recoveryCode}
+          onRecoveryCodeChange={setRecoveryCode}
+          useRecovery={useRecovery}
+          onToggleRecovery={() => setUseRecovery((v) => !v)}
+          onUnlock={challenge}
+          onSignOut={logout}
+          busy={busy === 'challenge'}
+        />
+      ) : (
+        <MfaEnrolCard
+          setup={setup}
+          code={code}
+          onCodeChange={handleCodeChange}
+          codeStatus={codeStatus}
+          busy={busy === 'setup' || busy === 'verify'}
+          onEnrol={enroll}
+          onSignOut={logout}
+          onResetSetup={requestReset}
+          onCopyKey={(value) => {
+            if (!value) return;
+            navigator.clipboard?.writeText(value);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+          }}
+          copied={copied}
+        />
+      )}
     </div>
   );
 }
@@ -313,14 +240,25 @@ export function StepUpGate() {
   const pending = useRef(null);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const [codeStatus, setCodeStatus] = useState('idle');
+
+  const handleCodeChange = useCallback((next) => {
+    setCode(next);
+    if (next) setCodeStatus('idle');
+  }, []);
+
+  useEffect(() => {
+    if (codeStatus !== 'error') return undefined;
+    const timer = setTimeout(() => setCodeStatus('idle'), 1000);
+    return () => clearTimeout(timer);
+  }, [codeStatus]);
 
   useEffect(() => {
     onStepUpRequired(
       () =>
         new Promise((resolve) => {
           setCode('');
-          setError(null);
+          setCodeStatus('idle');
           setRequest({ resolve });
         }),
     );
@@ -339,12 +277,13 @@ export function StepUpGate() {
 
   const submit = async () => {
     setBusy(true);
-    setError(null);
     try {
       await authApi.mfaStepUp({ code: code.trim() });
+      setCodeStatus('success');
       finish(true);
     } catch (err) {
-      setError(err.message);
+      setCodeStatus('error');
+      showMfaError(err, 'Those six digits did not match');
     } finally {
       setBusy(false);
     }
@@ -355,17 +294,18 @@ export function StepUpGate() {
       <Panel>
         <h3 className="panel-title">Confirm it’s you</h3>
         <p className="muted">This action needs a fresh code from your authenticator app.</p>
-        <Field label="Authenticator code">
-          <input
+        <Field label="Authenticator code" className="mfa-code-field">
+          <CodeSlots
+            length={6}
             value={code}
-            onChange={(event) => setCode(event.target.value)}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            maxLength={8}
+            onChange={handleCodeChange}
+            status={codeStatus}
+            disabled={busy}
             autoFocus
+            ariaLabel="Authenticator code"
+            {...CODE_SLOT_STYLE}
           />
         </Field>
-        {error ? <InlineMessage tone="error">{error}</InlineMessage> : null}
         <div className="admin-gate-actions">
           <Button onClick={submit} disabled={busy || code.trim().length < 6}>
             {busy ? 'Checking' : 'Confirm'}

@@ -4,11 +4,35 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 
+from app.core.validation import (
+    clean_text,
+    normalize_person_name,
+    normalize_phone,
+    validate_date_of_birth,
+    validate_email,
+)
 from app.schemas.common import StrictCamelModel
 
 DOC_CODES = {"photo", "college_id", "iste_card"}
+
+# Field names as they are introduced to the person filling the form.
+_FREE_TEXT_LABELS = {
+    "college_name": "College name",
+    "university_name": "University name",
+    "course": "Course",
+    "branch": "Branch",
+    "year_of_study": "Year of study",
+    "city": "City",
+    "state": "State",
+}
+
+
+def _clean_free_text(value: str | None, field_name: str) -> str | None:
+    if value is None:
+        return None
+    return clean_text(value, field=_FREE_TEXT_LABELS.get(field_name, "This field"))
 
 
 class DocumentRequirement(StrictCamelModel):
@@ -34,13 +58,30 @@ class RegistrationProfile(StrictCamelModel):
     food_preference: Literal["veg", "non_veg"] | None = None
     needs_accommodation: bool = False
 
+    @field_validator("full_name")
+    @classmethod
+    def _full_name(cls, value: str) -> str:
+        return normalize_person_name(value)
+
     @field_validator("email")
     @classmethod
     def valid_email(cls, value: str) -> str:
-        value = value.strip().lower()
-        if "@" not in value or value.startswith("@") or value.endswith("@"):
-            raise ValueError("Enter a valid email address")
-        return value
+        return validate_email(value)
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, value: str | None) -> str | None:
+        return normalize_phone(value)
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def _date_of_birth(cls, value: date | None) -> date | None:
+        return validate_date_of_birth(value)
+
+    @field_validator("college_name", "course", "branch", "year_of_study", "city", "state")
+    @classmethod
+    def _free_text(cls, value: str | None, info: ValidationInfo) -> str | None:
+        return _clean_free_text(value, info.field_name)
 
 
 class CategoryChangeRequest(StrictCamelModel):
@@ -208,6 +249,9 @@ class RegistrationConfigUpdate(StrictCamelModel):
 
 
 class AdminRegistrationDetailsUpdate(StrictCamelModel):
+    """A desk correction. Same rules as the attendee's own form: the desk fixes
+    typos, it does not get to store a name no ID card could carry."""
+
     full_name: str = Field(min_length=2, max_length=160)
     phone: str | None = Field(default=None, max_length=24)
     college_name: str = Field(min_length=2, max_length=200)
@@ -220,6 +264,26 @@ class AdminRegistrationDetailsUpdate(StrictCamelModel):
     gender: Literal["male", "female"] | None = None
     food_preference: Literal["veg", "non_veg"] | None = None
     needs_accommodation: bool = False
+
+    @field_validator("full_name")
+    @classmethod
+    def _full_name(cls, value: str) -> str:
+        return normalize_person_name(value)
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, value: str | None) -> str | None:
+        return normalize_phone(value)
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def _date_of_birth(cls, value: date | None) -> date | None:
+        return validate_date_of_birth(value)
+
+    @field_validator("college_name", "course", "branch", "year_of_study", "city", "state")
+    @classmethod
+    def _free_text(cls, value: str | None, info: ValidationInfo) -> str | None:
+        return _clean_free_text(value, info.field_name)
 
 
 class CancellationApproval(StrictCamelModel):

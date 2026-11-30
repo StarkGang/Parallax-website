@@ -3,9 +3,9 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Wrench } from 'lucide-react';
 import { gsap, useGSAP, prefersReducedMotion } from '../lib/motion.js';
 import { useAuth } from '../lib/auth.jsx';
-import { Button, Eyebrow, Field, GsapArrowIcon, InlineMessage } from '../components/ui.jsx';
+import { Button, Field, GsapArrowIcon, InlineMessage } from '../components/ui.jsx';
 
-const PROTOCOL_FRAME = `${import.meta.env.BASE_URL}images/login_protocol_frame.png`;
+const PROTOCOL_FRAME = `${import.meta.env.BASE_URL}images/login_protocol_frame.webp`;
 
 function GoogleIcon({ size = 18 }) {
   return (

@@ -2,7 +2,6 @@ import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 're
 import {
   Link,
   Navigate,
-  NavLink,
   Route,
   Routes,
   useLocation,
@@ -26,7 +25,7 @@ import { PORTAL_NAV } from './lib/portalNav.js';
 import { useSite } from './lib/site.jsx';
 import { useContent } from './lib/content.js';
 import { applyTheme } from './lib/theme.js';
-import { AppErrorBoundary, Button, ErrorBox, Loading } from './components/ui.jsx';
+import { AppErrorBoundary, Loading } from './components/ui.jsx';
 import { initSmoothScroll, prefersReducedMotion } from './lib/motion.js';
 import { initButtonMicroInteractions } from './lib/motion/buttons.js';
 import ScrollHud from './components/ScrollHud.jsx';
@@ -39,19 +38,7 @@ import StarfieldBackdrop from './components/StarfieldBackdrop.jsx';
 import { ToastStack } from './components/ToastStack.jsx';
 
 import MfaGate, { StepUpGate } from './components/MfaGate.jsx';
-import {
-  About,
-  ContactPage,
-  EventDetail,
-  EventsPage,
-  FAQPage,
-  Footer,
-  Home,
-  PassPage,
-  SchedulePage,
-  TeamPage,
-  VenuePage,
-} from './pages/Public.jsx';
+import { Footer, Home } from './pages/Public.jsx';
 
 // Route-level code splitting: the heavy portal + admin surfaces (and their
 // large CSS) are downloaded only when a user actually visits them, keeping the
@@ -133,6 +120,18 @@ const AdminIdCardStudio = lazyWithRetry(() => import('./pages/AdminIdCardStudio.
 const AdminInstructions = lazyWithRetry(() => import('./pages/AdminInstructions.jsx'));
 const Login = lazyWithRetry(() => import('./pages/Login.jsx'));
 
+/* Secondary public pages load on demand — the landing bundle only
+   carries Home and the shared Footer. */
+const About = lazyNamed(() => import('./pages/PublicPages.jsx'), 'About');
+const ContactPage = lazyNamed(() => import('./pages/PublicPages.jsx'), 'ContactPage');
+const EventDetail = lazyNamed(() => import('./pages/PublicPages.jsx'), 'EventDetail');
+const EventsPage = lazyNamed(() => import('./pages/PublicPages.jsx'), 'EventsPage');
+const FAQPage = lazyNamed(() => import('./pages/PublicPages.jsx'), 'FAQPage');
+const PassPage = lazyNamed(() => import('./pages/PublicPages.jsx'), 'PassPage');
+const SchedulePage = lazyNamed(() => import('./pages/PublicPages.jsx'), 'SchedulePage');
+const TeamPage = lazyNamed(() => import('./pages/PublicPages.jsx'), 'TeamPage');
+const VenuePage = lazyNamed(() => import('./pages/PublicPages.jsx'), 'VenuePage');
+
 const PUBLIC_NAV = [
   ['About', '/about'],
   ['Events', '/events'],
@@ -145,8 +144,6 @@ const PUBLIC_NAV = [
 ];
 
 const LOGO = `${import.meta.env.BASE_URL}images/brand/logo.webp`;
-const ISTE = `${import.meta.env.BASE_URL}images/brand/iste-logo.png`;
-
 function ScrollToTop() {
   const { pathname } = useLocation();
   useLayoutEffect(() => {
@@ -387,6 +384,9 @@ export default function App() {
       `${base}images/ho-bg-cosmos.webp`,
       `${base}images/ho-strip-top.webp`,
       `${base}images/ho-strip-bottom.webp`,
+      // The hero's first frame: decoded before the boot overlay lifts so the
+      // stage never opens on an empty panel while frames are still streaming.
+      `${base}anim/sequence/frame_001.webp`,
       LOGO,
     ];
 

@@ -24,13 +24,19 @@ export function initButtonMicroInteractions() {
     target instanceof Element && !target.disabled ? target.closest(SELECTOR) : null;
 
   const press = (el, down) => {
-    gsap.to(el, {
+    const vars = {
       scale: down ? 0.95 : 1,
       duration: down ? 0.16 : 0.55,
       ease: down ? 'power2.out' : 'elastic.out(1, 0.5)',
       overwrite: 'auto',
-      clearProps: down ? undefined : 'scale',
-    });
+    };
+    // Only the spring-back clears its transform. A `clearProps: undefined` key
+    // is still stored on the tween, and the ClearProps plugin then runs
+    // `value.split(",")` on undefined when the tween finishes: that throws
+    // inside the GSAP ticker and takes every other animation in the frame with
+    // it (a dialog whose entrance was mid-flight never becomes visible).
+    if (!down) vars.clearProps = 'scale';
+    gsap.to(el, vars);
   };
 
   document.addEventListener(

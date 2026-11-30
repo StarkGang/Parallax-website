@@ -16,19 +16,19 @@ import './PassTierCard.css';
 
 const FRAMES = {
   iste_member: {
-    src: `${import.meta.env.BASE_URL}images/pass_frame_iste.png`,
+    src: `${import.meta.env.BASE_URL}images/pass_frame_iste.webp`,
     tag: 'ISTE Discount',
     tierCode: '2-DAY PASS',
     tone: 'iste',
   },
   non_iste: {
-    src: `${import.meta.env.BASE_URL}images/pass_frame_non_iste.png`,
+    src: `${import.meta.env.BASE_URL}images/pass_frame_non_iste.webp`,
     tag: 'Standard Pass',
     tierCode: '2-DAY PASS',
     tone: 'standard',
   },
   polytechnic: {
-    src: `${import.meta.env.BASE_URL}images/pass_frame_polytechnic.png`,
+    src: `${import.meta.env.BASE_URL}images/pass_frame_polytechnic.webp`,
     tag: 'Polytechnic',
     tierCode: '2-DAY PASS',
     tone: 'polytechnic',

@@ -28,15 +28,18 @@ export function usePortalStagger(selector, deps = [], options = {}) {
       if (!nodes.length) return;
       gsap.fromTo(
         nodes,
-        { y, autoAlpha: 0 },
+        // Opacity only, never autoAlpha: visibility:hidden during the reveal
+        // makes the nodes unclickable, so a fast click on a step tab or an
+        // upload card is swallowed for the length of the animation.
+        { y, opacity: 0 },
         {
           y: 0,
-          autoAlpha: 1,
+          opacity: 1,
           duration,
           ease: 'px-out',
           stagger,
           scrollTrigger: { trigger: nodes[0], start, once: true },
-          onComplete: () => gsap.set(nodes, { clearProps: 'transform,opacity,visibility' }),
+          onComplete: () => gsap.set(nodes, { clearProps: 'transform,opacity' }),
         },
       );
     },

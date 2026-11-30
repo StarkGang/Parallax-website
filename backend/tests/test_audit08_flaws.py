@@ -27,6 +27,7 @@ from app.models.commerce import (
 from app.models.edition import Event
 from app.models.registration import CollegeRegistration
 from app.models.user import User
+from tests.lifecycle_helpers import attendee_name
 
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
@@ -79,7 +80,7 @@ async def _profile_ready(client: AsyncClient, edition_id: str, email: str) -> di
         f"/api/v1/editions/{edition_id}/registration/profile",
         json={
             "categoryId": category["id"],
-            "fullName": email.split("@")[0].title(),
+            "fullName": attendee_name(email),
             "email": email,
             "phone": "9876543210",
             "collegeName": "NSSCE",

@@ -312,11 +312,20 @@ def event_by_slug(ctx: Ctx, slug: str) -> Event:
     return next(e for e in ctx.events if e.slug == slug)
 
 
+def attendee_name(email: str) -> str:
+    """A valid pass name for a test account, built from its email letters only."""
+    letters = "".join(char for char in email.split("@")[0] if char.isalpha()) or "Attendee"
+    return f"Attendee {letters[:32].title()}"
+
+
 def _random_profile(email: str) -> dict[str, Any]:
-    """A profile with no fixed identity - all fields derived from the email."""
-    local = email.split("@")[0]
+    """A profile with no fixed identity - all fields derived from the email.
+
+    The name is built from the letters of the email only: the API accepts real
+    names, not addresses with digits and dots in them.
+    """
     return {
-        "fullName": local.title()[:150],
+        "fullName": attendee_name(email),
         "email": email,
         "phone": "9" + str(int(uuid.uuid4().int) % 10**9).zfill(9),
         "collegeName": f"College {uuid.uuid4().hex[:6]}",

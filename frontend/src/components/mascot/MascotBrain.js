@@ -1,7 +1,6 @@
 import {
   GENERAL_TIPS,
   MASCOT_TIMING,
-  WALK_SPEED_PX_PER_SEC,
   bubbleTtl,
   resolveRouteBehavior,
 } from './config/behaviors.js';
@@ -12,7 +11,7 @@ export const REST_YAW = -0.18;
 /** Arrival beats after a stroll, cycled so every clip gets screen time. */
 const STROLL_BEATS = ['wave', 'point', 'jump'];
 
-export const MASCOT_STATES = {
+const MASCOT_STATES = {
   HIDDEN: 'hidden',
   IDLE: 'idle',
   WALKING: 'walking',

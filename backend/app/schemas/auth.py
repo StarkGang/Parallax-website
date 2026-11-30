@@ -2,8 +2,15 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import EmailStr, Field, field_validator
+from pydantic import EmailStr, Field, ValidationInfo, field_validator
 
+from app.core.validation import (
+    clean_text,
+    normalize_person_name,
+    normalize_phone,
+    validate_date_of_birth,
+    validate_email,
+)
 from app.schemas.common import CamelModel, StrictCamelModel
 
 
@@ -70,15 +77,42 @@ class ProfilePatch(StrictCamelModel):
     student_identifier: str | None = Field(default=None, max_length=60)
     institution_email: str | None = Field(default=None, max_length=320)
 
+    @field_validator("full_name")
+    @classmethod
+    def _full_name(cls, value: str | None) -> str | None:
+        return None if value is None else normalize_person_name(value)
+
     @field_validator("phone")
     @classmethod
     def _phone(cls, value: str | None) -> str | None:
-        if value is None or value == "":
+        return normalize_phone(value)
+
+    @field_validator("institution_email")
+    @classmethod
+    def _institution_email(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
             return None
-        digits = value.replace(" ", "").replace("-", "")
-        if not digits.startswith("+") or not digits[1:].isdigit() or not 8 <= len(digits) <= 16:
-            raise ValueError("Use an international phone number such as +919876543210")
-        return digits
+        return validate_email(value, field="Institution email")
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def _date_of_birth(cls, value: date | None) -> date | None:
+        return validate_date_of_birth(value)
+
+    @field_validator("college_name", "university_name", "course", "branch", "city", "state")
+    @classmethod
+    def _free_text(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if value is None:
+            return None
+        label = {
+            "college_name": "College name",
+            "university_name": "University name",
+            "course": "Course",
+            "branch": "Branch",
+            "city": "City",
+            "state": "State",
+        }.get(info.field_name, "This field")
+        return clean_text(value, field=label)
 
 
 class ProfileResponse(CamelModel):

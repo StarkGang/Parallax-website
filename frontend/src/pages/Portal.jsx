@@ -8,10 +8,7 @@ import {
   ArrowUpRight,
   Check,
   Copy,
-  CreditCard,
-  Download,
   LogOut,
-  Plus,
   Printer,
   RefreshCw,
   ShieldCheck,
@@ -25,7 +22,6 @@ import { HoldToConfirm } from '../components/HoldToConfirm.jsx';
 import { PortalDock } from '../components/PortalDock.jsx';
 import { PaymentProgress } from '../components/PaymentProgress.jsx';
 import '../components/PassTierCard.css';
-import { ISTE, LOGO, NSSCE } from './Public.jsx';
 import './Worklist.css';
 import './EventCard.css';
 import './PortalMotion.css';
@@ -46,7 +42,6 @@ import {
   parseYearNumber,
 } from '../components/AttendeeInputs.jsx';
 
-const REG_EVENT_FRAME = `${import.meta.env.BASE_URL}images/event_frame.png`;
 const REG_BG_CORE = `${import.meta.env.BASE_URL}images/parallax-bg-core.webp`;
 const REG_BG_VAULT = `${import.meta.env.BASE_URL}images/parallax-bg-vault.webp`;
 const REG_BG_PEDESTAL = `${import.meta.env.BASE_URL}images/parallax-bg-pedestal.webp`;
@@ -62,7 +57,6 @@ function regBackdrop(category = '') {
 import { useAuth } from '../lib/auth.jsx';
 import { useSite } from '../lib/site.jsx';
 import { date, dateTime, initials, money } from '../lib/format.js';
-import { eventListPricePaise } from '../lib/pricing.js';
 import { FOOD_OPTIONS, GENDER_OPTIONS } from '../lib/attendee.js';
 import {
   Badge,

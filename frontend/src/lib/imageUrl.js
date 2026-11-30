@@ -9,7 +9,7 @@ const DRIVE_PATTERNS = [
   /^https?:\/\/drive\.usercontent\.google\.com\/download\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i,
 ];
 
-export function extractGoogleDriveFileId(rawUrl) {
+function extractGoogleDriveFileId(rawUrl) {
   const value = String(rawUrl || '').trim();
   if (!value) return null;
   for (const pattern of DRIVE_PATTERNS) {

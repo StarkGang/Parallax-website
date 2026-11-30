@@ -6,11 +6,11 @@
  * fulfilment live in the edition-scoped payment endpoints.
  */
 
-export function getRazorpayKeyId() {
+function getRazorpayKeyId() {
   return typeof window !== 'undefined' ? (window.__RAZORPAY_KEY_ID__ || '') : '';
 }
 
-export function loadRazorpay() {
+function loadRazorpay() {
   return new Promise((resolve, reject) => {
     if (typeof window !== 'undefined' && window.Razorpay) {
       return resolve(window.Razorpay);

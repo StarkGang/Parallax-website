@@ -3,7 +3,7 @@
  * Session cookies are HttpOnly; mutations echo the per-session CSRF token.
  */
 
-export const API_BASE = import.meta.env.VITE_API_BASE || '/api/v1';
+const API_BASE = import.meta.env.VITE_API_BASE || '/api/v1';
 
 // Origin of the API (and of the public /c/<code> verification pages), resolved
 // once so QR links can be built without guessing from the current route.
@@ -39,7 +39,7 @@ function retryDelay(res) {
   return RETRY_DELAY_MS;
 }
 
-export class ApiError extends Error {
+class ApiError extends Error {
   constructor(message, { status = 0, code = '', details = null } = {}) {
     super(message);
     this.name = 'ApiError';
@@ -210,12 +210,19 @@ async function runRequest(
         });
       }
     }
+    // A 422 carries one sentence per rejected field. "Some fields are invalid."
+    // tells nobody which one, so the first field message wins.
+    const fieldMessage = Array.isArray(error?.details)
+      ? String(
+          error.details.find((item) => item && item.message)?.message || '',
+        ).replace(/^Value error,\s*/i, '')
+      : '';
     // A staff account that cannot complete enrolment/conversion yet gets a
     // sentence they can act on rather than a bare forbidden screen.
     const message =
       code === 'MFA_REQUIRED'
         ? 'Two-factor authentication is required. Open /manage to finish setting it up.'
-        : error?.message || `Request failed (${res.status})`;
+        : fieldMessage || error?.message || `Request failed (${res.status})`;
     throw new ApiError(message, {
       status: res.status,
       code,

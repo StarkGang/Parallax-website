@@ -213,6 +213,22 @@ export function ToastStack({ peek = 14, gap = 10, corner = 20 }) {
   /* the closed stack's footprint: front card plus two slivers */
   const stackH = H + (SHOWN - 1) * peek;
 
+  /* This frame is a fixed rectangle in the bottom-right corner of every
+     page. It must never take the pointer itself: if it does, it silently
+     swallows whatever control sits in that corner (the developer credit,
+     the registration "Review & save" button, anything). Cards opt back in
+     one by one. Dev-only check so a CSS edit can't quietly bring it back. */
+  useEffect(() => {
+    if (!import.meta.env.DEV || !root.current) return;
+    const pe = getComputedStyle(root.current).pointerEvents;
+    if (pe !== 'none') {
+      console.warn(
+        `[ToastStack] frame pointer-events is "${pe}", expected "none": ` +
+          'the empty toast frame would eat clicks meant for the page.',
+      );
+    }
+  }, []);
+
   return (
     <motion.div
       ref={root}
@@ -221,7 +237,13 @@ export function ToastStack({ peek = 14, gap = 10, corner = 20 }) {
       role="region"
       aria-label="Notifications"
       data-open={open || undefined}
-      style={{ width: W, height: open ? 'auto' : stackH, '--tst-r': `${corner}px`, gap }}
+      style={{
+        width: W,
+        // No toasts, no box: an empty stack must not cover the page.
+        height: stack.length === 0 ? 0 : open ? 'auto' : stackH,
+        '--tst-r': `${corner}px`,
+        gap,
+      }}
       onPointerOver={() => setOpen(true)}
       onPointerOut={(e) => {
         const to = e.relatedTarget;

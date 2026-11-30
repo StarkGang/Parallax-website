@@ -2,13 +2,13 @@ import { createPortal } from 'react-dom';
 import { Check, Loader2, ShieldCheck } from 'lucide-react';
 import { money } from '../lib/format.js';
 
-export const PAY_STEPS = [
+const PAY_STEPS = [
   ['preparing', 'Payment order created'],
   ['gateway', 'Paid in Razorpay'],
   ['verifying', 'Signature verified'],
 ];
 
-export const PAY_COPY = {
+const PAY_COPY = {
   preparing: {
     title: 'Securing your checkout',
     detail: 'Initializing an encrypted checkout session with Razorpay...',

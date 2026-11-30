@@ -3030,6 +3030,11 @@ html.lenis, html.lenis body {
   justify-content: space-between;
   perspective: 1200px;
   background: radial-gradient(circle at center, #09101f 0%, #030712 85%);
+  /* The inline poster image guarantees the stage is never an empty void while
+     the video's first frame is still decoding. */
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
   --mouse-x: 50%;
   --mouse-y: 50%;
 }
@@ -3044,23 +3049,6 @@ html.lenis, html.lenis body {
   pointer-events: none;
   transform-style: preserve-3d;
   will-change: transform;
-}
-
-/* The scroll-scrubbed hero video + its static fallback. The fallback sits
-   UNDER the video: a failed/absent video renders transparent, so the end
-   frame shows through with no JS involved. */
-.hero-scroll-video {
-  background: #030712;
-}
-
-.hero-scroll-fallback {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  z-index: 0;
-  pointer-events: none;
 }
 
 .hero-atmosphere-vignette {
@@ -8117,18 +8105,64 @@ iframe.razorpay-checkout-frame {
 
 
 /* STAFF TWO-FACTOR */
+/* One centred column: QR, manual key, then the code row. */
 .mfa-qr {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   align-items: center;
-  gap: 20px;
-  margin: 18px 0;
+  justify-content: center;
+  gap: 14px;
+  margin: 20px auto 8px;
+  text-align: center;
 }
 
 .mfa-qr canvas {
+  display: block;
+  margin: 0 auto;
   background: #fff;
   padding: 10px;
   border-radius: 8px;
+}
+
+.mfa-qr-note {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  max-width: 400px;
+}
+
+.mfa-qr-note p {
+  margin: 0;
+}
+
+.mfa-qr-key {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mfa-qr-key code {
+  padding: 5px 12px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  color: #f5d061;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  user-select: all;
+}
+
+.mfa-mini-btn {
+  padding: 4px 10px !important;
+  height: auto !important;
+  font-size: 12px !important;
+}
+
+.mfa-mini-btn.is-quiet {
+  opacity: 0.8;
 }
 
 .recovery-code-grid {
@@ -8150,4 +8184,17 @@ iframe.razorpay-checkout-frame {
 
 .modal-backdrop > * {
   width: min(440px, 100%);
+}
+
+/* The step-up modal asks for the same code, so it gets the same centred row. */
+.modal-backdrop .mfa-code-field {
+  text-align: center;
+}
+
+.modal-backdrop .mfa-code-field > span:first-child {
+  text-align: center;
+}
+
+.modal-backdrop .code-slots {
+  margin: 6px auto 0;
 }

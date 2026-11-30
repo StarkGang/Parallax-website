@@ -33,6 +33,16 @@ import { useSite } from '../lib/site.jsx';
 import { date, dateTime, fileSize, money } from '../lib/format.js';
 import { openCheckout } from '../lib/razorpay.js';
 import { resolveImageUrl } from '../lib/imageUrl.js';
+import {
+  MAX_ATTENDEE_AGE,
+  MIN_ATTENDEE_AGE,
+  stripEmoji,
+  validateDob,
+  validateEmail,
+  validateFreeText,
+  validateName,
+  validatePhone,
+} from '../lib/validate.js';
 import { FOOD_OPTIONS, GENDER_OPTIONS, foodLabel, genderLabel } from '../lib/attendee.js';
 import { useGSAP } from '../lib/motion.js';
 import { pulse, usePortalStagger } from '../lib/motion/portal.js';
@@ -674,11 +684,16 @@ export function PortalRegistration() {
     }
   }, [searchParams, setSearchParams]);
   const { stage: receiptStage, reduced: receiptReduced } = useReceiptPrintStage(showReceipt);
+  const [fieldErrors, setFieldErrors] = useState({});
   const [payStage, setPayStage] = useState(null);
   const [slowPayment, setSlowPayment] = useState(false);
   const [photoBlobUrl, setPhotoBlobUrl] = useState(null);
   const [badgeRoleOverride, setBadgeRoleOverride] = useState(null);
   const [verifiedBeforePay, setVerifiedBeforePay] = useState(false);
+  // One profile save at a time: picking a tier and pressing Continue used to
+  // fire two saves whose answers raced, so whichever landed last set the tier.
+  // Holds { categoryId, promise, tail } for the newest save and the queue end.
+  const profileSaveRef = useRef(null);
 
   const profileQuery = useAsync(() => authApi.profile(), [version]);
 
@@ -1067,8 +1082,12 @@ export function PortalRegistration() {
     setForm((prev) => {
       // Don't overwrite if user has already started typing details
       if (prev && prev.fullName) return prev;
+      const defaultCategoryId =
+        reg?.category?.id || categories.find((item) => item.enabled)?.id || categories[0]?.id || '';
       return {
-        categoryId: reg?.category?.id || categories.find((item) => item.enabled)?.id || categories[0]?.id || '',
+        // This async defaults pass often lands right after the attendee picks a
+        // tier, and used to snap the selection back to the first tier.
+        categoryId: prev?.categoryId || defaultCategoryId,
         fullName: reg?.fullName || prof?.fullName || config.profileDefaults?.fullName || user?.fullName || '',
         email: reg?.email || prof?.email || config.profileDefaults?.email || user?.email || '',
         phone: reg?.phone || prof?.phone || config.profileDefaults?.phone || '',
@@ -1192,17 +1211,48 @@ export function PortalRegistration() {
   const stayCharge = form.needsAccommodation && stayAvailable ? stayFeePaise : 0;
   const fee = (selectedCategory?.feePaise || 0) + stayCharge;
 
-  const isFormComplete = Boolean(
-    form.fullName?.trim() &&
-    form.email?.trim() &&
-    form.phone?.trim() &&
-    form.collegeName?.trim() &&
-    form.branch?.trim() &&
-    form.yearOfStudy?.trim() &&
-    Boolean(form.dateOfBirth) &&
-    form.gender &&
-    form.foodPreference
-  );
+  // Field rules live in lib/validate.js so the form, the profile screen and the
+  // API all reject the same inputs. Optional fields (city, state) pass empty.
+  const detailRules = {
+    fullName: [validateName, 'Full name'],
+    email: [validateEmail, 'Email'],
+    phone: [validatePhone, 'Mobile number'],
+    collegeName: [(v) => validateFreeText(v, { label: 'College', required: true }), 'College'],
+    branch: [(v) => validateFreeText(v, { label: 'Branch', required: true }), 'Branch'],
+    yearOfStudy: [(v) => validateFreeText(v, { label: 'Year of study', required: true }), 'Year of study'],
+    dateOfBirth: [validateDob, 'Date of birth'],
+    city: [(v) => validateFreeText(v, { label: 'City' }), 'City'],
+    stateName: [(v) => validateFreeText(v, { label: 'State' }), 'State'],
+  };
+  const detailResults = Object.entries(detailRules).map(([name, [rule]]) => ({
+    name,
+    ...rule(form[name] ?? ''),
+  }));
+  const detailIssues = detailResults.filter((item) => !item.ok);
+
+  const setDetail = (name, raw) => {
+    const cleaned = stripEmoji(raw);
+    setForm((prev) => ({ ...prev, [name]: cleaned }));
+    // Once a field has been flagged, re-check it on every keystroke so the
+    // message disappears the moment it is fixed.
+    if (!fieldErrors[name]) return;
+    const rule = detailRules[name]?.[0];
+    if (!rule) return;
+    const result = rule(cleaned);
+    setFieldErrors((prev) => ({ ...prev, [name]: result.ok ? '' : result.message }));
+  };
+
+  const blurDetail = (name) => {
+    const rule = detailRules[name]?.[0];
+    if (!rule) return;
+    const result = rule(form[name] ?? '');
+    setFieldErrors((prev) => ({ ...prev, [name]: result.ok ? '' : result.message }));
+  };
+
+  const isFormComplete =
+    detailResults.length > 0 &&
+    detailResults.every((item) => item.ok) &&
+    Boolean(form.gender && form.foodPreference);
 
   // A paid or approved pass is locked (the desk owns every field), so the
   // profile save always answers 409 REGISTRATION_LOCKED there. Re-uploading
@@ -1219,11 +1269,14 @@ export function PortalRegistration() {
     if (isProfileLocked) return registration;
     const activeCategoryId = overrideCatId || form.categoryId || categories.find((item) => item.enabled)?.id || categories[0]?.id;
     if (!activeCategoryId) throw new Error('Please choose a pass tier first.');
-    const body = await registrationApi.saveProfile(editionId, {
+    const inFlight = profileSaveRef.current;
+    if (inFlight && inFlight.categoryId === activeCategoryId) return inFlight.promise;
+    const payload = {
       categoryId: activeCategoryId,
-      fullName: form.fullName?.trim() || user?.fullName || 'Convention Attendee',
-      email: form.email?.trim() || user?.email || '',
-      phone: form.phone?.trim() || null,
+      fullName: validateName(form.fullName ?? '').value || form.fullName?.trim() || user?.fullName || 'Convention Attendee',
+      email: validateEmail(form.email ?? '').value || form.email?.trim() || user?.email || '',
+      // Send the cleaned shapes, never the raw keystrokes: the API stores these.
+      phone: validatePhone(form.phone ?? '').value || form.phone?.trim() || null,
       collegeName: form.collegeName?.trim() || '',
       course: form.course?.trim() || null,
       branch: form.branch?.trim() || null,
@@ -1234,16 +1287,41 @@ export function PortalRegistration() {
       gender: form.gender || null,
       foodPreference: form.foodPreference || null,
       needsAccommodation: Boolean(form.needsAccommodation),
-    });
-    if (body?.data) {
-      setLocalRegistration(body.data);
-    }
-    return body.data;
+    };
+    // Saves leave one at a time, in the order the attendee clicked. Firing them
+    // in parallel let an earlier (slower) tier save land after a later one and
+    // win the tier that actually gets stored.
+    const tail = (inFlight?.tail || Promise.resolve()).catch(() => {});
+    const promise = tail.then(() => registrationApi.saveProfile(editionId, payload)).then(
+      (body) => {
+        // Only the newest save may rewrite the local registration: an older
+        // response arriving late must not flip the shown tier back.
+        if (profileSaveRef.current?.promise === promise) {
+          if (body?.data) setLocalRegistration(body.data);
+          profileSaveRef.current = null;
+        }
+        return body.data;
+      },
+      (err) => {
+        if (profileSaveRef.current?.promise === promise) profileSaveRef.current = null;
+        throw err;
+      },
+    );
+    profileSaveRef.current = { categoryId: activeCategoryId, promise, tail: promise };
+    return promise;
   };
 
   const handleCategorySelect = (catId) => {
     setForm((prev) => ({ ...prev, categoryId: catId }));
     ensureProfileSaved(catId).catch(() => {});
+  };
+
+  // The API answers 422 with per-field details; surface the first plain sentence.
+  const apiFieldMessage = (err) => {
+    const detail = Array.isArray(err?.details) ? err.details[0] : null;
+    const raw = detail?.message || '';
+    if (raw) return raw.replace(/^Value error,\s*/i, '');
+    return err?.message || '';
   };
 
   const MAX_FILE_SIZE = 500 * 1024; // 500 KB limit for ID/proof documents
@@ -1328,9 +1406,13 @@ export function PortalRegistration() {
           ...prev[docType],
           uploading: false,
           uploaded: false,
-          error: allowDriveLinks && err.code !== 'REGISTRATION_LOCKED'
-            ? `${err.message || 'Upload failed.'} Please upload to Google Drive (Anyone with the link) and paste the exact file URL below.`
-            : err.message || 'Upload failed. Please check file and retry.',
+          error:
+            err.code === 'VALIDATION_FAILED'
+              // A rejected profile field is better than a generic upload error.
+              ? apiFieldMessage(err) || 'Check your attendee details, then upload again.'
+              : allowDriveLinks && err.code !== 'REGISTRATION_LOCKED'
+                ? `${err.message || 'Upload failed.'} Please upload to Google Drive (Anyone with the link) and paste the exact file URL below.`
+                : err.message || 'Upload failed. Please check the file and retry.',
         },
       }));
     }
@@ -2109,12 +2191,22 @@ export function PortalRegistration() {
             ].map((s) => {
               const active = step === s.num;
               const completed = step > s.num;
+              const locked = !active && !completed;
               return (
                 <button
                   type="button"
                   key={s.num}
-                  className={`portal-step-btn${active ? ' is-active' : ''}${completed ? ' is-completed' : ''}`}
+                  className={`portal-step-btn${active ? ' is-active' : ''}${completed ? ' is-completed' : ''}${locked ? ' is-locked' : ''}`}
                   onClick={() => (completed ? setStep(s.num) : null)}
+                  aria-disabled={locked || undefined}
+                  aria-current={active ? 'step' : undefined}
+                  title={
+                    locked
+                      ? `Step ${s.num} unlocks once step ${s.num - 1} is done`
+                      : completed
+                        ? `Back to step ${s.num}`
+                        : undefined
+                  }
                 >
                   <span className="portal-step-node">
                     <span>{completed ? <Check size={12} strokeWidth={2.75} /> : s.num}</span>
@@ -2151,24 +2243,26 @@ export function PortalRegistration() {
                   ))}
               </div>
 
-              <div className="portal-nav-actions" style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '28px' }}>
+              <div className="portal-nav-actions" style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', marginTop: '28px', flexWrap: 'wrap', gap: '14px' }}>
+                {!form.categoryId ? (
+                  <span style={{ fontSize: '13px', color: '#d6bd8f', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <AlertTriangle size={15} /> Pick a pass tier above to continue
+                  </span>
+                ) : null}
                 <Button
                   className="portal-reg-cta"
-                  onClick={async () => {
-                    setBusy('saving-tier');
-                    try {
-                      await ensureProfileSaved(form.categoryId);
-                    } catch (e) {
-                    } finally {
-                      setBusy('');
-                    }
+                  onClick={() => {
+                    const catId = form.categoryId;
+                    // Navigation never waits on the network: the tier save runs
+                    // in the background, so the first click always advances
+                    // even when the API is cold or slow.
                     setStep(2);
+                    if (catId) ensureProfileSaved(catId).catch(() => {});
                   }}
-                  loading={busy === 'saving-tier'}
-                  disabled={!form.categoryId || busy === 'saving-tier'}
+                  disabled={!form.categoryId}
                   icon={ArrowRight}
                 >
-                  {busy === 'saving-tier' ? 'Saving pass tier…' : 'Continue to Details & ID Upload'}
+                  Continue to Details &amp; ID Upload
                 </Button>
               </div>
             </Panel>
@@ -2198,67 +2292,84 @@ export function PortalRegistration() {
                   <ShieldCheck size={15} strokeWidth={1.8} />
                 </div>
                 <FieldGrid>
-                <Field label="Full Name *">
+                <Field label="Full Name *" error={fieldErrors.fullName}>
                   <input
                     value={form.fullName}
-                    onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+                    onChange={(e) => setDetail('fullName', e.target.value)}
+                    onBlur={() => blurDetail('fullName')}
                     placeholder="As shown on College ID"
+                    maxLength={160}
                     required
                   />
                 </Field>
-                <Field label="Email Address *">
+                <Field label="Email Address *" error={fieldErrors.email}>
                   <input
                     type="email"
                     value={form.email}
-                    onChange={(e) => setForm({ ...form, email: e.target.value })}
+                    onChange={(e) => setDetail('email', e.target.value)}
+                    onBlur={() => blurDetail('email')}
+                    placeholder="you@gmail.com"
+                    inputMode="email"
+                    autoComplete="email"
                     required
                   />
                 </Field>
-                <Field label="Mobile Phone (WhatsApp) *">
+                <Field label="Mobile Phone (WhatsApp) *" error={fieldErrors.phone}>
                   <input
                     value={form.phone}
-                    onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                    onChange={(e) => setDetail('phone', e.target.value)}
+                    onBlur={() => blurDetail('phone')}
                     placeholder="+91 98765 43210"
+                    inputMode="tel"
+                    autoComplete="tel"
                     required
                   />
                 </Field>
-                <Field label="College / Institution *">
+                <Field label="College / Institution *" error={fieldErrors.collegeName}>
                   <ComboInput
                     value={form.collegeName}
-                    onChange={(val) => setForm({ ...form, collegeName: val })}
+                    onChange={(val) => setDetail('collegeName', val)}
+                    onBlur={() => blurDetail('collegeName')}
                     options={COLLEGE_SUGGESTIONS}
                     placeholder="Search your college, or type it"
                     required
                     maxLength={200}
                   />
                 </Field>
-                <Field label="Branch / Department *">
+                <Field label="Branch / Department *" error={fieldErrors.branch}>
                   <ComboInput
                     value={form.branch}
-                    onChange={(val) => setForm({ ...form, branch: val })}
+                    onChange={(val) => setDetail('branch', val)}
+                    onBlur={() => blurDetail('branch')}
                     options={BRANCH_SUGGESTIONS}
                     placeholder="Search your branch, or type it"
                     required
                     maxLength={120}
                   />
                 </Field>
-                <Field label="Year of Study *">
+                <Field label="Year of Study *" error={fieldErrors.yearOfStudy}>
                   <ComboInput
                     value={form.yearOfStudy}
-                    onChange={(val) => setForm({ ...form, yearOfStudy: val })}
+                    onChange={(val) => setDetail('yearOfStudy', val)}
+                    onBlur={() => blurDetail('yearOfStudy')}
                     options={YEAR_SUGGESTIONS}
                     placeholder="Select or type year"
                     required
                     maxLength={40}
                   />
                 </Field>
-                <Field label="Date of Birth *">
+                <Field label="Date of Birth *" error={fieldErrors.dateOfBirth} hint={`You must be at least ${MIN_ATTENDEE_AGE} years old to hold a pass.`}>
                   <input
                     type="date"
                     value={form.dateOfBirth}
-                    onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })}
+                    onChange={(e) => setDetail('dateOfBirth', e.target.value)}
+                    onBlur={() => blurDetail('dateOfBirth')}
                     max={new Date().toISOString().slice(0, 10)}
-                    min="1950-01-01"
+                    min={new Date(
+                      new Date().setFullYear(new Date().getFullYear() - MAX_ATTENDEE_AGE),
+                    )
+                      .toISOString()
+                      .slice(0, 10)}
                     required
                   />
                 </Field>
@@ -2278,19 +2389,21 @@ export function PortalRegistration() {
                     placeholder="Select meal preference"
                   />
                 </Field>
-                <Field label="City">
+                <Field label="City" error={fieldErrors.city}>
                   <ComboInput
                     value={form.city}
-                    onChange={(val) => setForm({ ...form, city: val })}
+                    onChange={(val) => setDetail('city', val)}
+                    onBlur={() => blurDetail('city')}
                     options={KERALA_CITIES}
                     placeholder="Select or type city (e.g. Palakkad)"
                     maxLength={120}
                   />
                 </Field>
-                <Field label="State">
+                <Field label="State" error={fieldErrors.stateName}>
                   <ComboInput
                     value={form.stateName}
-                    onChange={(val) => setForm({ ...form, stateName: val })}
+                    onChange={(val) => setDetail('stateName', val)}
+                    onBlur={() => blurDetail('stateName')}
                     options={INDIAN_STATES}
                     placeholder="Select or type state (e.g. Kerala)"
                     maxLength={120}
@@ -2397,9 +2510,13 @@ export function PortalRegistration() {
                 </Button>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
-                  {!isFormComplete ? (
+                  {detailIssues.length > 0 ? (
+                    <span style={{ fontSize: '13px', color: '#f0c674', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <AlertTriangle size={15} /> {detailIssues[0].message}
+                    </span>
+                  ) : !isFormComplete ? (
                     <span style={{ fontSize: '13px', color: '#d6bd8f', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <AlertTriangle size={15} /> All attendee details, including date of birth, are mandatory
+                      <AlertTriangle size={15} /> Pick your gender and meal preference to continue
                     </span>
                   ) : missingCount > 0 ? (
                     <span style={{ fontSize: '13px', color: '#d6bd8f', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -2409,21 +2526,35 @@ export function PortalRegistration() {
 
                   <Button
                     className="portal-reg-cta"
-                    onClick={async () => {
-                      setBusy('saving-details');
-                      try {
-                        await ensureProfileSaved();
-                      } catch (e) {
-                      } finally {
-                        setBusy('');
+                    onClick={() => {
+                      // Check the answers first, then move on immediately: the
+                      // save itself never holds the screen.
+                      if (detailIssues.length > 0) {
+                        setFieldErrors(
+                          Object.fromEntries(detailIssues.map((item) => [item.name, item.message])),
+                        );
+                        setMessage({ tone: 'warn', text: detailIssues[0].message });
+                        return;
+                      }
+                      if (!form.gender || !form.foodPreference) {
+                        setMessage({
+                          tone: 'warn',
+                          text: 'Pick your gender and meal preference. The ID card and the kitchen need them.',
+                        });
+                        return;
                       }
                       setStep(3);
+                      ensureProfileSaved().catch((err) =>
+                        setMessage({
+                          tone: 'error',
+                          text: apiFieldMessage(err) || 'Could not save your details. Please retry.',
+                        }),
+                      );
                     }}
-                    loading={busy === 'saving-details'}
-                    disabled={missingCount > 0 || !isFormComplete || busy === 'saving-details'}
+                    disabled={missingCount > 0}
                     icon={ArrowRight}
                   >
-                    {busy === 'saving-details' ? 'Saving details…' : `Proceed to Payment (${money(fee)})`}
+                    Proceed to Payment ({money(fee)})
                   </Button>
                 </div>
               </div>

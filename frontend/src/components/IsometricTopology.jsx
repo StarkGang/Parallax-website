@@ -4,10 +4,6 @@ import { ArrowUpRight, Check } from 'lucide-react';
 import {
   gsap,
   useGSAP,
-  ScrollTrigger,
-  MorphSVGPlugin,
-  MotionPathPlugin,
-  ScrambleTextPlugin,
   prefersReducedMotion,
 } from '../lib/motion.js';
 import './IsometricTopology.css';

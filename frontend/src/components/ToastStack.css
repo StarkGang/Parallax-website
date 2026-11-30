@@ -4,7 +4,16 @@
    must read as separate paper, never a see-through smear), the
    front one a step prouder, the tucked ones the same paper washed
    a hair lighter with a faint hairline to read by. Icons carry
-   their own solid colours; type and pills follow the reference. */
+   their own solid colours; type and pills follow the reference.
+
+   ── THE ONE INVARIANT ───────────────────────────────────
+   The frame (.tst) is a fixed rectangle in the bottom-right
+   corner of every page and is present whether or not a toast is.
+   It must stay click-through; only the cards take the pointer.
+   When it did not, the corner went dead and every control that
+   lived there (developer credit, the registration save button)
+   quietly ignored clicks. src/components/ToastStack.rules.test.js
+   fails the suite if this is ever flipped back. */
 
 .tst {
   position: fixed;
@@ -23,9 +32,11 @@
   flex-direction: column-reverse;
   justify-content: flex-start;
   align-items: stretch;
-  /* the frame catches the pointer so the list can't slide out from
-     under a cursor crossing the gaps between cards */
-  pointer-events: auto;
+  /* The frame itself never takes the pointer: it is a fixed 300px-wide,
+     bottom-right rectangle that stays even with no toasts in it, and it used
+     to sit on top of page CTAs (the registration config "Review & save"
+     button lived under it, so clicks vanished). Only the cards are hit. */
+  pointer-events: none;
   font-family: var(--sans, 'Plus Jakarta Sans', sans-serif);
   color: #f4f4f5;
   --tst-slab: #161b26;
@@ -35,6 +46,7 @@
 
 .tst-toast {
   position: relative;
+  pointer-events: auto;
   width: 100%;
   flex: none;
   box-sizing: border-box;

@@ -5,7 +5,7 @@ import './MascotEasterEgg.css';
  * Small, purely-for-fun replies. Tapping the mascot (or the guide character)
  * four times surfaces one at random; nothing here is tied to convention data.
  */
-export const EASTER_EGGS = [
+const EASTER_EGGS = [
   {
     text: 'Made by Midhun K M. I just stand here and look deep.',
   },

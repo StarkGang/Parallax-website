@@ -7,10 +7,9 @@ const EGG_WINDOW_MS = 2500;
 
 /**
  * Global scroll HUD: a hairline progress bar across the top and the
- * developer avatar in the corner (the old rolling percentage is gone —
- * the avatar is the signature). All GSAP-owned, never React text.
+ * developer credit in the corner. All GSAP-owned, never React text.
  *
- * Easter egg: five taps on the avatar within 2.5s each opens the developer's
+ * Easter egg: five taps on the credit within 2.5s each opens the developer's
  * site. Every tap pulses the avatar a little larger so the count feels live.
  */
 export default function ScrollHud() {
@@ -24,8 +23,9 @@ export default function ScrollHud() {
 
     const bar = root.querySelector('.mo-hud__bar-fill');
     const avatar = root.querySelector('.mo-hud__pct-img');
+    const credit = root.querySelector('.mo-hud__credit');
 
-    const onAvatarClick = () => {
+    const onCreditClick = () => {
       const now = Date.now();
       if (now - lastTapRef.current > EGG_WINDOW_MS) tapCountRef.current = 0;
       lastTapRef.current = now;
@@ -45,10 +45,10 @@ export default function ScrollHud() {
       }
     };
 
-    avatar?.addEventListener('click', onAvatarClick);
+    credit?.addEventListener('click', onCreditClick);
 
     if (prefersReducedMotion()) {
-      return () => avatar?.removeEventListener('click', onAvatarClick);
+      return () => credit?.removeEventListener('click', onCreditClick);
     }
 
     const ctx = gsap.context(() => {
@@ -62,23 +62,30 @@ export default function ScrollHud() {
     }, root);
 
     return () => {
-      avatar?.removeEventListener('click', onAvatarClick);
+      credit?.removeEventListener('click', onCreditClick);
       ctx.revert();
     };
   }, []);
 
   return (
-    <div className="mo-hud" ref={rootRef} aria-hidden="true">
-      <div className="mo-hud__bar">
+    <div className="mo-hud" ref={rootRef}>
+      <div className="mo-hud__bar" aria-hidden="true">
         <i className="mo-hud__bar-fill" />
       </div>
       <div className="mo-hud__count">
-        <img
-          className="mo-hud__pct-img"
-          src={`${import.meta.env.BASE_URL}images/midhun.webp`}
-          alt=""
-          aria-hidden="true"
-        />
+        <button
+          type="button"
+          className="mo-hud__credit"
+          aria-label="Midhun K M, developer of this site"
+          title="Midhun K M"
+        >
+          <img
+            className="mo-hud__pct-img"
+            src={`${import.meta.env.BASE_URL}images/midhun.webp`}
+            alt=""
+            aria-hidden="true"
+          />
+        </button>
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 import { Printer } from 'lucide-react';
-import { date, dateTime, money } from '../lib/format.js';
+import { date, money } from '../lib/format.js';
 import { BillReceiptContent } from './BillReceiptContent.jsx';
 import { ReceiptPrinter, printWhenReady, useReceiptPrintStage } from './ReceiptPrinter.jsx';
 import { Button, Sheet } from './ui.jsx';

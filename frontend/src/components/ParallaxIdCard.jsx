@@ -196,7 +196,7 @@ export const ADMIN_PRESETS = [
 ];
 
 /* Color conversion and smart harmonious tone generator */
-export function hexToHsl(hex) {
+function hexToHsl(hex) {
   let c = hex.replace('#', '');
   if (c.length === 3) c = c.split('').map((x) => x + x).join('');
   const num = parseInt(c, 16);
@@ -229,7 +229,7 @@ export function hexToHsl(hex) {
   return [Math.round(h * 360), Math.round(s * 100), Math.round(l * 100)];
 }
 
-export function hslToHex(h, s, l) {
+function hslToHex(h, s, l) {
   h = ((h % 360) + 360) % 360;
   s = Math.max(0, Math.min(100, s)) / 100;
   l = Math.max(0, Math.min(100, l)) / 100;

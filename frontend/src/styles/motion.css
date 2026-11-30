@@ -49,6 +49,26 @@
   pointer-events: auto;
 }
 
+/* The corner credit: the avatar alone. Five taps open the developer's site;
+   the name lives in the button's accessible label, not on the page. */
+.mo-hud__credit {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: rgba(226, 232, 240, 0.82);
+  cursor: pointer;
+  font: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mo-hud__credit:focus-visible {
+  outline: 1px solid rgba(245, 208, 97, 0.75);
+  outline-offset: 4px;
+  border-radius: 20px;
+}
+
 .mo-hud__pct-img {
   width: 18px;
   height: 18px;
@@ -56,11 +76,11 @@
   object-fit: cover;
   opacity: 0.4;
   filter: grayscale(1);
-  cursor: pointer;
   transition: opacity 0.3s ease, filter 0.3s ease;
 }
 
-.mo-hud__pct-img:hover {
+.mo-hud__credit:hover .mo-hud__pct-img,
+.mo-hud__credit:focus-visible .mo-hud__pct-img {
   opacity: 0.85;
   filter: grayscale(0.2);
 }

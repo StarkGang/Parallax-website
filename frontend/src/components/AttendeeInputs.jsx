@@ -189,6 +189,7 @@ export function ComboInput({
   required = false,
   disabled = false,
   maxLength,
+  onBlur,
 }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
@@ -220,6 +221,7 @@ export function ComboInput({
         onKeyDown={(e) => {
           if (e.key === 'Escape') setOpen(false);
         }}
+        onBlur={onBlur}
         placeholder={placeholder}
         autoComplete="off"
         required={required}

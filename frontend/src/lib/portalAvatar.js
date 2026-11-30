@@ -19,7 +19,7 @@ const DEFAULT_ROLE_AVATARS = {
   'parallax-2': PORTAL_AVATARS[7],
 };
 
-export function getStoredAvatarId(userId, fallbackId = 'parallax') {
+function getStoredAvatarId(userId, fallbackId = 'parallax') {
   try {
     const saved = localStorage.getItem(`px_portal_glyph_${userId || 'guest'}`);
     if (saved && PORTAL_AVATARS.some((item) => item.id === saved)) return saved;

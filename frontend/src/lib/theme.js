@@ -7,7 +7,7 @@
 const PARALLAX_BG =
   'radial-gradient(62% 95% at 88% 84%, rgba(224, 130, 74, 0.2) 0%, rgba(168, 82, 60, 0.12) 42%, transparent 74%), radial-gradient(50% 80% at 62% 38%, rgba(110, 69, 82, 0.18) 0%, transparent 72%), linear-gradient(122deg, #080d1a 0%, #0a142c 42%, #111e3d 68%, #221c2d 88%, #2e1e22 100%)';
 
-export const THEME_PRESETS = {
+const THEME_PRESETS = {
   // The current Parallax look: deep navy, warm ember highlights.
   parallax: {
     label: 'Parallax (dark · ember)',
@@ -127,7 +127,6 @@ export const THEME_PRESETS = {
   },
 };
 
-export const THEME_PRESET_KEYS = Object.keys(THEME_PRESETS);
 
 // camelCase token -> CSS custom property.
 const TOKEN_TO_VAR = {
@@ -148,7 +147,7 @@ const TOKEN_TO_VAR = {
   radius: '--radius',
 };
 
-export function resolveTheme(theme) {
+function resolveTheme(theme) {
   const preset = THEME_PRESETS[theme?.preset] || THEME_PRESETS.parallax;
   return { preset, tokens: { ...preset.tokens, ...(theme?.tokens || {}) } };
 }

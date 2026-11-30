@@ -15,7 +15,6 @@
   --mb-surface-flat: #101319;
   --mb-edge: rgba(255, 255, 255, 0.075);
   --mb-highlight: rgba(255, 255, 255, 0.06);
-  --mb-tile: linear-gradient(180deg, #1a1d25 0%, #13161c 100%);
   --mb-well: rgba(255, 255, 255, 0.03);
   --mb-well-edge: rgba(255, 255, 255, 0.07);
   --mb-ink: #f4f4f5;
@@ -24,7 +23,6 @@
   --mb-line: rgba(244, 244, 245, 0.1);
   --mb-radius: 16px;
   --mb-inner-radius: 10px;
-  --mb-gold: #d4af37;
   --mb-gold-ink: #d8c08c;
   --mb-gold-soft: rgba(212, 175, 55, 0.08);
   --mb-bad-ink: #d9a3a6;

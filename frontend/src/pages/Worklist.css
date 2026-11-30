@@ -1152,7 +1152,6 @@
 
 .wl,
 .room-shell {
-  --p-bg: #080a0f;
   --p-panel: #0c1017;
   --p-line: rgba(236, 231, 221, 0.1);
   --p-line-soft: rgba(236, 231, 221, 0.06);
@@ -1963,7 +1962,6 @@
 
 /* Tokens must exist outside .wl too (event room, invite page). */
 :root {
-  --p-bg: #080a0f;
   --p-panel: #0c1017;
   --p-line: rgba(236, 231, 221, 0.1);
   --p-line-soft: rgba(236, 231, 221, 0.06);

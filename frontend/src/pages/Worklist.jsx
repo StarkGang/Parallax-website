@@ -14,7 +14,7 @@ import {
   Ticket,
   Users,
 } from 'lucide-react';
-import { portalApi, publicApi } from '../lib/api.js';
+import { portalApi } from '../lib/api.js';
 import { resolveImageUrl } from '../lib/imageUrl.js';
 import { EventGeneratedPoster } from '../components/EventGeneratedPoster.jsx';
 import { HoldToConfirm } from '../components/HoldToConfirm.jsx';
@@ -25,13 +25,12 @@ import {
 import { payOrder } from '../lib/pay.js';
 import { useAuth } from '../lib/auth.jsx';
 import { useSite } from '../lib/site.jsx';
-import { date, money } from '../lib/format.js';
+import { money } from '../lib/format.js';
 import { gsap, useGSAP, prefersReducedMotion } from '../lib/motion.js';
 import { usePortalStagger } from '../lib/motion/portal.js';
 import {
   Badge,
   Button,
-  Empty,
   ErrorBox,
   Feedback,
   InlineMessage,
@@ -44,58 +43,6 @@ import './Worklist.css';
 import './EventCard.css';
 
 const EVENT_FRAME = `${import.meta.env.BASE_URL}images/event_frame.png`;
-const PLAN_BG_CORE = `${import.meta.env.BASE_URL}images/parallax-bg-core.webp`;
-const PLAN_BG_VAULT = `${import.meta.env.BASE_URL}images/parallax-bg-vault.webp`;
-const PLAN_BG_PEDESTAL = `${import.meta.env.BASE_URL}images/parallax-bg-pedestal.webp`;
-const PLAN_DEPTH_BG = `${import.meta.env.BASE_URL}images/parallax-depth-bg.webp`;
-
-function planBackdrop(row) {
-  const cat = `${row.categorySlug || ''} ${row.category || ''}`.toLowerCase();
-  if (cat.includes('comput') || cat.includes('code')) return PLAN_BG_CORE;
-  if (cat.includes('electr')) return PLAN_BG_VAULT;
-  if (cat.includes('robot') || cat.includes('engin')) return PLAN_BG_PEDESTAL;
-  if (cat.includes('design')) return PLAN_BG_VAULT;
-  return PLAN_DEPTH_BG;
-}
-
-function pricePill(row) {
-  if (row.state === 'confirmed') {
-    return <span className="wl-pill included">Confirmed</span>;
-  }
-  if (row.state === 'team_included') {
-    return <span className="wl-pill included">Included with pass</span>;
-  }
-  if (row.state === 'team_leader') {
-    return <span className="wl-pill included">You're the team leader</span>;
-  }
-  if (row.state === 'team_member') {
-    return <span className="wl-pill neutral">On a team</span>;
-  }
-  if (row.state === 'team_unpaid' || row.state === 'solo_unpaid' || row.state === 'addon_unpaid') {
-    return <span className="wl-pill due">Payment pending</span>;
-  }
-  if (row.state === 'included_possible') {
-    return <span className="wl-pill included">Included with your pass</span>;
-  }
-  if (row.state === 'free' || row.price?.duePaise === 0) {
-    return <span className="wl-pill free">Free</span>;
-  }
-  if (row.state === 'solo') {
-    return <span className="wl-pill neutral">Individual entry</span>;
-  }
-  return <span className="wl-pill due">{money(row.price?.duePaise || 0)} due</span>;
-}
-
-function formatLabel(row) {
-  const team = row.format === 'team';
-  return (
-    <span className={`wl-format ${team ? 'team' : 'solo'}`}>
-      {team ? 'Team' : 'Individual'}
-    </span>
-  );
-}
-
-
 const PortalPlanCard = memo(function PortalPlanCard({
   row,
   selected,
@@ -246,161 +193,6 @@ const PortalPlanCard = memo(function PortalPlanCard({
     </article>
   );
 });
-
-function EventRow({
-  row,
-  index,
-  selected,
-  blocked,
-  busy,
-  onToggle,
-  onPay,
-  onRemove,
-  onTeam,
-  team,
-  onCreate,
-  onJoin,
-}) {
-  const inBasket = selected;
-  const teamVisible = row.format === 'team' || team;
-  const isLeader = Boolean(team?.isLeader);
-
-  return (
-    <article className={`wl-row wl-card ${inBasket ? 'is-in-basket' : ''}`}>
-      <span className="wl-index" aria-hidden="true">
-        {String((index ?? 0) + 1).padStart(2, '0')}
-      </span>
-
-      <div className="wl-title">
-        <div className="wl-title-row">
-          <Link to={`/portal/events/${row.slug}`} className="wl-title-link">
-            <b>{row.title}</b>
-          </Link>
-          {formatLabel(row)}
-          {team ? <Badge tone="accent">{team.name}</Badge> : null}
-        </div>
-        <div className="wl-meta">
-          <span>{row.category}</span>
-          {row.startsAt ? (
-            <>
-              <i />
-              <span>{date(row.startsAt)}</span>
-            </>
-          ) : null}
-          {row.venue ? (
-            <>
-              <i />
-              <span>{row.venue}</span>
-            </>
-          ) : null}
-          {row.format === 'team' ? (
-            <>
-              <i />
-              <span>
-                {team?.memberCount ?? row.team?.memberCount ?? 0} /{' '}
-                {team?.maxSize ?? row.team?.maxSize ?? row.team_max_size ?? 4} members
-              </span>
-            </>
-          ) : null}
-          {row.seat?.reservationExpiresAt ? (
-            <>
-              <i />
-              <span>Place held until {date(row.seat.reservationExpiresAt)}</span>
-            </>
-          ) : null}
-        </div>
-        {row.summary ? <p className="wl-card-summary">{row.summary}</p> : null}
-        {teamVisible && (row.seat || team) ? (
-          <div className="wl-team-strip">
-            <span>
-              {team ? (
-                <>
-                  Team <b>{team.name}</b>
-                  {isLeader ? ' — you lead' : ` — led by ${team.members?.find((m) => m.isLeader)?.fullName || 'a teammate'}`}
-                </>
-              ) : (
-                <>
-                  <b>No team yet</b> — you can enter on your own and form a team later
-                </>
-              )}
-            </span>
-            <span className="wl-strip-actions">
-              {team ? (
-                <Button size="small" variant="ghost" icon={Users} onClick={() => onTeam(row)}>
-                  Open team
-                </Button>
-              ) : (
-                <>
-                  <Button size="small" variant="light" icon={Plus} onClick={() => onCreate(row)}>
-                    Create a team
-                  </Button>
-                  <Button size="small" variant="ghost" icon={Link2} onClick={() => onJoin(row)}>
-                    Join with a code
-                  </Button>
-                </>
-              )}
-            </span>
-          </div>
-        ) : null}
-      </div>
-
-      <div className="wl-price">
-        {pricePill(row)}
-        <small>
-          {row.price?.basis === 'included' && row.price?.listPaise
-            ? `${money(row.price.listPaise)} value · covered by your pass`
-            : row.price?.duePaise > 0
-              ? 'only the extra is charged'
-              : 'no charge'}
-        </small>
-      </div>
-
-      <div className="wl-actions">
-        {!row.seat && (row.actions || []).includes('add') ? (
-          <Button
-            size="small"
-            variant={inBasket ? 'ghost' : 'light'}
-            icon={inBasket ? Check : Plus}
-            onClick={() => onToggle(row)}
-            disabled={blocked || busy === `toggle-${row.eventId}`}
-          >
-            {busy === `toggle-${row.eventId}`
-              ? 'Saving'
-              : inBasket
-                ? 'Remove event'
-                : 'Add event'}
-          </Button>
-        ) : null}
-        {(row.actions || []).includes('pay') && row.payment ? (
-          <Button
-            size="small"
-            icon={CreditCard}
-            onClick={() => onPay(row)}
-            disabled={busy === `pay-${row.eventId}`}
-          >
-            {busy === `pay-${row.eventId}` ? 'Paying' : `Pay ${money(row.payment.amountPaise)}`}
-          </Button>
-        ) : null}
-        {(row.actions || []).includes('ticket') ? (
-          <Button size="small" variant="ghost" icon={Ticket} to="/portal/registration">
-            Ticket
-          </Button>
-        ) : null}
-        {(row.actions || []).includes('remove') ? (
-          <Button
-            size="small"
-            variant="ghost"
-            onClick={() => onRemove(row)}
-            disabled={busy === `remove-${row.eventId}`}
-          >
-            Remove event
-          </Button>
-        ) : null}
-        {!row.seat && row.state === 'available' && row.price?.duePaise > 0 ? null : null}
-      </div>
-    </article>
-  );
-}
 
 export function PortalWorklist() {
   const { editionId, slug, policy } = useSite();

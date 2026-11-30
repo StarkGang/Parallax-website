@@ -45,7 +45,6 @@ import {
   Settings,
   ShieldCheck,
   Ticket,
-  Trash2,
   Upload,
   Users,
   Wallet,
@@ -204,17 +203,6 @@ function readRail() {
   } catch {
     return false;
   }
-}
-
-function initialsOf(email) {
-  const value = String(email || 'staff');
-  const base = value
-    .split('@')[0]
-    .replace(/[^a-zA-Z0-9]+/g, ' ')
-    .trim();
-  const parts = base.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return base.slice(0, 2).toUpperCase() || 'PX';
 }
 
 /** One matcher for the whole rail: `/manage/registrations?status=cancelled`

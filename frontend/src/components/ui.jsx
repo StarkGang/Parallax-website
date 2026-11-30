@@ -12,7 +12,6 @@ import {
   DialogTitle,
   IconButton,
   Paper,
-  Stack,
   Switch,
   Table,
   TableContainer,
@@ -24,7 +23,7 @@ import { gsap, prefersReducedMotion } from '../lib/motion.js';
 import { ErrorPage } from './StatePages.jsx';
 
 /** Pull a human message out of an API error, never surfacing raw JSON. */
-export function readableError(error) {
+function readableError(error) {
   const fallback = 'The server could not complete that request.';
   const raw = error?.message;
   if (typeof raw !== 'string' || !raw.trim()) return fallback;
@@ -369,7 +368,8 @@ export function Empty({ title = 'Nothing here yet', desc, children }) {
   );
 }
 
-export function Field({ label, hint, children, className = '' }) {
+export function Field({ label, hint, error, children, className = '' }) {
+  const note = error || hint;
   return (
     <label className={`field ${className}`.trim()}>
       <Typography
@@ -380,9 +380,19 @@ export function Field({ label, hint, children, className = '' }) {
         {label}
       </Typography>
       {children}
-      {hint ? (
-        <Typography component="small" variant="caption" sx={{ display: 'block', mt: 0.5 }}>
-          {hint}
+      {note ? (
+        <Typography
+          component="small"
+          variant="caption"
+          role={error ? 'alert' : undefined}
+          sx={{
+            display: 'block',
+            mt: 0.5,
+            color: error ? 'warning.light' : 'text.secondary',
+            lineHeight: 1.4,
+          }}
+        >
+          {note}
         </Typography>
       ) : null}
     </label>

@@ -20,7 +20,7 @@ export const MASCOT_TIMING = {
   pointHighlightMs: 2000,
 };
 
-export const EXCLUDED_PREFIXES = ['/portal', '/manage', '/login'];
+const EXCLUDED_PREFIXES = ['/portal', '/manage', '/login'];
 
 export const GENERAL_TIPS = [
   'Hover any card and I will tell you what it is actually about.',
@@ -30,7 +30,7 @@ export const GENERAL_TIPS = [
 
 const COOLDOWN = 12000;
 
-export const MASCOT_ROUTES = [
+const MASCOT_ROUTES = [
   {
     id: 'home',
     match: /^\/$/,
@@ -229,7 +229,7 @@ export const MASCOT_ROUTES = [
 
 export const MASCOT_STORAGE_KEY = 'parallax.mascot.hidden';
 
-export function normalizePath(pathname = '') {
+function normalizePath(pathname = '') {
   const path = String(pathname || '/')
     .split('?')[0]
     .split('#')[0];

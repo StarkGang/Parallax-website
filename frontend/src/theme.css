@@ -683,7 +683,6 @@ h3 {
    Flex + space-between pins the first and last diamonds to the card's content
    edges; one track behind them fills up to the current stage. */
 .ticket-steps {
-  --step-gold: #c9a86a;
   --step-line: rgba(255, 255, 255, 0.14);
   --fill: 0.5;
   position: relative;
@@ -2170,6 +2169,52 @@ select option:disabled {
 
 .admin-gate > * {
   width: min(640px, 100%);
+}
+
+/* The code prompt and the QR are the only thing on screen: centre them. */
+.admin-gate .mfa-card {
+  text-align: center;
+  padding-inline: clamp(18px, 4vw, 34px);
+}
+
+.admin-gate .mfa-card-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  margin: 2px 0 12px;
+  text-align: center;
+}
+
+.admin-gate .mfa-card .field {
+  text-align: center;
+  margin-top: 18px;
+}
+
+.admin-gate .mfa-card .field > span:first-child {
+  text-align: center;
+}
+
+.admin-gate .mfa-card .field small {
+  display: block;
+  text-align: center;
+}
+
+.admin-gate .code-slots {
+  margin: 6px auto 0;
+}
+
+/* Empty code slots get a quiet gold ring so the row reads as an input on the
+   dark panel; the landed gold fill covers it, so filled cells stay solid. */
+.admin-gate .code-slots__slot,
+.modal-backdrop .mfa-code-field .code-slots__slot {
+  box-shadow:
+    inset 0 0 0 1px rgba(245, 208, 97, 0.22),
+    0 1px 0 rgba(0, 0, 0, 0.45);
+}
+
+.admin-gate .code-slots__row[data-status='error'] .code-slots__slot {
+  box-shadow: inset 0 0 0 1px rgba(255, 90, 82, 0.45);
 }
 
 .admin-header {

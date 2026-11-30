@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, CreditCard, LogIn, Users } from 'lucide-react';
+import { ArrowLeft, LogIn, Users } from 'lucide-react';
 import { portalApi, publicApi } from '../lib/api.js';
 import { payOrder } from '../lib/pay.js';
 import { useAuth } from '../lib/auth.jsx';
 import { date, money } from '../lib/format.js';
-import { Badge, Button, ErrorBox, Feedback, InlineMessage, Loading, useAsync } from '../components/ui.jsx';
+import { Button, ErrorBox, Feedback, InlineMessage, Loading, useAsync } from '../components/ui.jsx';
 import './Worklist.css';
 
 export function TeamInvite() {

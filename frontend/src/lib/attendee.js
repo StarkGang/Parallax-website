@@ -40,7 +40,7 @@ export function foodLabel(value) {
   return FOOD_LABELS[value] || value;
 }
 
-export function foodShortLabel(value) {
+function foodShortLabel(value) {
   if (!value) return '';
   return FOOD_SHORT[value] || value;
 }

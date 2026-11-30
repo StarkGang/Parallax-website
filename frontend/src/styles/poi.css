@@ -8,22 +8,11 @@
   --poi-font-mono: 'Inconsolata', monospace;
   
   --poi-red: rgba(255, 0, 50, 0.95);
-  --poi-red-glow: none;
-  --poi-red-subtle: rgba(255, 0, 50, 0.15);
   
   --poi-yellow: rgba(247, 202, 3, 0.95);
-  --poi-yellow-glow: none;
-  --poi-yellow-subtle: rgba(247, 202, 3, 0.15);
   
   --poi-cyan: rgba(20, 180, 255, 0.95);
-  --poi-cyan-glow: none;
-  --poi-cyan-subtle: rgba(20, 180, 255, 0.15);
 
-  --poi-white: #ffffff;
-  --poi-dark: rgba(10, 12, 16, 0.92);
-  --poi-black: #080a0e;
-  --poi-border: rgba(255, 255, 255, 0.2);
-  --poi-border-strong: rgba(255, 255, 255, 0.7);
 }
 
 /* Base Body & Reset */
